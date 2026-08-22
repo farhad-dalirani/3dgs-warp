@@ -1,0 +1,73 @@
+[build-system]
+requires = ["setuptools>=65", "wheel"]
+build-backend = "setuptools.build_meta"
+
+
+[project]
+name = "3D-Gaussian-Splatting-From-Scratch"
+version = "0.1.0"
+description = "3D gaussian splatting for real-time radiance field rendering"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [
+    { name = "Your Name", email = "you@example.com" }
+]
+
+requires-python = ">=3.10"
+
+dependencies = [
+    "numpy",
+    "Pillow",
+    "tqdm",
+    "torch",          # CPU version; GPU is installed separately via Makefile
+    "torchvision",     # CPU version; GPU is installed separately via Makefile
+    "tensorboard",
+    "torchmetrics[image]",
+    "matplotlib",
+    "scipy"
+]
+
+
+[project.scripts]
+3DGaussianSplatting = "gaussian_splatting.cli.main:main"
+
+
+[project.optional-dependencies]
+dev = [
+    "black",
+    "isort",
+    "ruff",
+    "pytest",
+    "pytest-cov",
+]
+
+
+[tool.black]
+line-length = 88
+target-version = ["py310"]
+
+
+[tool.isort]
+profile = "black"
+line_length = 88
+
+
+[tool.ruff]
+line-length = 88
+fix = true
+
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+ignore = []     
+
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+docstring-code-format = true
+
+
+[tool.pytest.ini_options]
+addopts = "-v"
+testpaths = ["tests"]

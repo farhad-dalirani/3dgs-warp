@@ -14,6 +14,34 @@ The goal is to provide a clean, accessible, and extensible codebase for understa
 
 ## Quick Installation
 
+## Quick Installation
+
+### 1. Create a virtual environment
+
+``` bash
+make venv
+```
+
+### 2. Activate it
+
+``` bash
+source .venv/bin/activate
+```
+
+### 3. Install Dependencies and CUDA-Enabled PyTorch
+
+``` bash
+make install-gpu
+make install-dev
+```
+If you want to change the version of cuda enabled torch (currently CUDA 12.8), you can modify install-gpu section in `Makefile`.
+
+### 4. Verify GPU support
+
+``` bash
+make check-gpu
+```
+
 ## How To Use
 
 ### Training
