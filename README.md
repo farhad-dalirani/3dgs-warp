@@ -14,8 +14,6 @@ The goal is to provide a clean, accessible, and extensible codebase for understa
 
 ## Quick Installation
 
-## Quick Installation
-
 ### 1. Create a virtual environment
 
 ``` bash
@@ -44,6 +42,24 @@ make check-gpu
 
 ## How To Use
 
+### Data
+We use the [**Mip-NeRF 360**](https://jonbarron.info/mipnerf360/) dataset [2], which contains several indoor and outdoor scenes. The dataset already includes the **COLMAP Structure-from-Motion (SfM)** reconstruction, including camera intrinsics, camera poses, and the sparse 3D point cloud, so no additional SfM preprocessing is required.
+
+***Custom scenes*** are also supported, but they must be prepared in the same COLMAP-compatible format. At minimum, provide:
+
+```text
+scene/
+├── images/
+└── sparse/
+    └── 0/
+        ├── cameras.bin
+        ├── images.bin
+        └── points3D.bin
+```
+
+If you only have input images, run COLMAP [3] first to generate the required SfM reconstruction.
+
+
 ### Training
 
 ### Inference
@@ -56,5 +72,7 @@ Released under the MIT License. For used datasets, please check their respective
 ## References
 ```
 - Kerbl, B., Kopanas, G., Leimkühler, T. and Drettakis, G., 2023. 3d gaussian splatting for real-time radiance field rendering. ACM Trans. Graph., 42(4), pp.139-1.
+- Barron, J.T., Mildenhall, B., Verbin, D., Srinivasan, P.P. and Hedman, P., 2022, June. Mip-nerf 360: Unbounded anti-aliased neural radiance fields. In 2022 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) (pp. 5460-5469). IEEE.
+- Schonberger, J.L. and Frahm, J.M., 2016. Structure-from-motion revisited. In Proceedings of the IEEE conference on computer vision and pattern recognition (pp. 4104-4113).
 ```
 
