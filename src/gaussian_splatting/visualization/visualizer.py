@@ -32,9 +32,7 @@ class Visualizer:
             output_dir = Path(output_dir)
             output_dir.mkdir(parents=True, exist_ok=True)
             run_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-            self.recording_path = (
-                output_dir / f"run_{run_id}_{uuid4().hex[:8]}.rrd"
-            )
+            self.recording_path = output_dir / f"run_{run_id}_{uuid4().hex[:8]}.rrd"
             sinks.append(rr.FileSink(self.recording_path))
 
         if sinks:
@@ -50,10 +48,7 @@ class Visualizer:
             xyz.shape == rgb.shape
         ), "Input pointcloud and its corresponding color should have same shape."
 
-        if (
-            self.max_colmap_points is not None
-            and len(xyz) > self.max_colmap_points
-        ):
+        if self.max_colmap_points is not None and len(xyz) > self.max_colmap_points:
             idx = np.random.choice(
                 len(xyz),
                 self.max_colmap_points,
