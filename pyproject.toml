@@ -24,7 +24,8 @@ dependencies = [
     "tensorboard",
     "torchmetrics[image]",
     "matplotlib",
-    "scipy"
+    "scipy",
+    "rerun-sdk"
 ]
 
 
@@ -70,4 +71,4 @@ docstring-code-format = true
 
 [tool.pytest.ini_options]
 addopts = "-v"
-testpaths = ["tests"]
+testpaths = ["src/gaussian_splatting/tests"]

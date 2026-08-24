@@ -10,7 +10,7 @@ SHELL := /bin/bash
 PYTHON        := python3
 PIP           := pip
 TORCH_CUDA_URL:= https://download.pytorch.org/whl/cu128
-CODE_DIRS     := src tests scripts
+CODE_DIRS     := src
 EXCLUDES      := (\.venv|\.git|\.mypy_cache|\.pytest_cache|\.ruff_cache|\.eggs|build|dist|.*egg-info|checkpoints|data|outputs|logs)
 
 .DEFAULT_GOAL := help
