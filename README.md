@@ -74,6 +74,15 @@ classes for default values (src/gaussian_splatting/config) and run the following
 gaussian-splatting visualize-dataset --help
 ```
 
+Saved dataset visualizations can be opened again with Rerun:
+
+```bash
+rerun /path/to/rerun/saved/run/XXXX.rrd
+```
+
+Training-phase recordings will be viewable in the same way once training
+visualization is implemented.
+
 
 ### Training
 
