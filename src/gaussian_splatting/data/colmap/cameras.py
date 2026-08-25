@@ -66,8 +66,18 @@ def read_cameras_binary(path: str | Path) -> dict:
         path: Path to the COLMAP ``cameras.bin`` file.
 
     Returns:
-        A dictionary mapping each camera ID to a dictionary containing the
-        camera ``model``, ``width``, ``height``, and model-specific ``params``.
+        A dictionary keyed by integer camera ID. Each value contains:
+
+        - ``model``: COLMAP camera-model name, such as ``"PINHOLE"``.
+        - ``width``: Image width in pixels.
+        - ``height``: Image height in pixels.
+        - ``params``: One-dimensional ``float64`` array of intrinsic and
+          distortion parameters in COLMAP model order. For example, PINHOLE
+          stores ``[fx, fy, cx, cy]``, where focal lengths and principal-point
+          coordinates are measured in pixels.
+
+        Multiple images may reference the same camera ID when they share
+        intrinsics.
 
     Raises:
         OSError: If the file cannot be opened or read.
@@ -114,7 +124,9 @@ def camera_params_to_dict(camera: dict) -> dict[str, float]:
         camera: Camera dictionary returned by :func:`read_cameras_binary`.
 
     Returns:
-        A dictionary mapping model-specific parameter names to their values.
+        A dictionary mapping model-specific names such as ``fx``, ``fy``,
+        ``cx``, ``cy``, and distortion coefficients to scalar values. Focal
+        lengths and principal-point coordinates are measured in pixels.
 
     Raises:
         ValueError: If the camera model is unsupported or its parameter count
@@ -144,7 +156,10 @@ def get_named_camera_params(cameras: dict) -> dict[int, dict[str, float]]:
         cameras: Camera dictionary returned by :func:`read_cameras_binary`.
 
     Returns:
-        A dictionary mapping each camera ID to its named parameter dictionary.
+        A dictionary keyed by camera ID. Each value is a dictionary mapping
+        that camera model's parameter names to scalar values. For example, a
+        PINHOLE camera maps to ``{"fx": ..., "fy": ..., "cx": ..., "cy":
+        ...}``.
     """
     return {
         camera_id: camera_params_to_dict(camera)
