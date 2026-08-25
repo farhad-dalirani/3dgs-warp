@@ -59,6 +59,21 @@ scene/
 
 If you only have input images, run COLMAP [3] first to generate the required SfM reconstruction.
 
+### Visualize a Dataset
+
+Visualize an input dataset, including its sparse 3D point cloud, camera poses and frustums, and source images:
+
+```bash
+gaussian-splatting visualize-dataset /path/to/scene
+```
+
+This opens Rerun and saves a recording to `outputs/rerun/`. See the config
+classes for default values (src/gaussian_splatting/config) and run the following command for available options:
+
+```bash
+gaussian-splatting visualize-dataset --help
+```
+
 
 ### Training
 
@@ -75,4 +90,3 @@ Released under the MIT License. For used datasets, please check their respective
 - Barron, J.T., Mildenhall, B., Verbin, D., Srinivasan, P.P. and Hedman, P., 2022, June. Mip-nerf 360: Unbounded anti-aliased neural radiance fields. In 2022 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) (pp. 5460-5469). IEEE.
 - Schonberger, J.L. and Frahm, J.M., 2016. Structure-from-motion revisited. In Proceedings of the IEEE conference on computer vision and pattern recognition (pp. 4104-4113).
 ```
-
