@@ -30,7 +30,7 @@ dependencies = [
 
 
 [project.scripts]
-3DGaussianSplatting = "gaussian_splatting.cli.main:main"
+gaussian-splatting = "gaussian_splatting.cli.main:main"
 
 
 [project.optional-dependencies]
