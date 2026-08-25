@@ -7,6 +7,7 @@ import rerun as rr
 from PIL import Image
 
 from gaussian_splatting.config import VisualizerConfig
+from gaussian_splatting.data import read_image
 from gaussian_splatting.data.colmap import camera_params_to_dict
 
 
@@ -43,10 +44,12 @@ class Visualizer:
         output_dir: str | Path = "outputs/rerun",
         colmap_point_radius: float = 0.01,
         max_colmap_points: int | None = 1_000_000,
+        visualize_camera_images: bool = True,
         max_image_size: int = 256,
         image_opacity: float = 0.75,
     ) -> None:
         self.spawn = spawn
+        self.visualize_camera_images = visualize_camera_images
         self.max_image_size = max_image_size
         self.image_opacity = image_opacity
 
@@ -103,7 +106,7 @@ class Visualizer:
         self,
         cameras: dict,
         images: dict,
-        images_root_dir: str | Path | None = None,
+        image_paths: dict[str, Path] | None = None,
     ) -> None:
         """Log COLMAP camera poses, intrinsics, and optional source images.
 
@@ -111,16 +114,15 @@ class Visualizer:
             cameras: Camera intrinsics returned by ``read_cameras_binary``.
             images: Registered images and poses returned by
                 ``read_images_binary``.
-            images_root_dir: Optional directory containing the source images.
-                Image names stored by COLMAP are resolved relative to this
-                directory and attached to their camera frustums.
+            image_paths: Optional mapping returned by ``read_image_dir``. Its
+                COLMAP-relative image names are used to attach source images
+                to their camera frustums. The mapping is ignored when
+                ``visualize_camera_images`` is disabled.
         Raises:
             KeyError: If an image references a camera ID absent from
-                ``cameras``.
-            FileNotFoundError: If a configured source image does not exist.
+                ``cameras``, or its name is absent from ``image_paths``.
+            FileNotFoundError: If a source image path does not exist.
         """
-        images_root = Path(images_root_dir) if images_root_dir is not None else None
-
         for image_id, image in images.items():
             camera = cameras[image["camera_id"]]
             named_params = camera_params_to_dict(camera)
@@ -132,23 +134,27 @@ class Visualizer:
             resolution = [camera["width"], camera["height"]]
             image_data = None
 
-            if images_root is not None:
-                image_path = images_root / image["name"]
+            if self.visualize_camera_images and image_paths is not None:
+                try:
+                    image_path = image_paths[image["name"]]
+                except KeyError as error:
+                    raise KeyError(
+                        f"COLMAP image is absent from image_paths: {image['name']}"
+                    ) from error
                 if not image_path.is_file():
                     raise FileNotFoundError(
                         f"COLMAP source image not found: {image_path}"
                     )
 
-                with Image.open(image_path) as source_image:
-                    source_image.thumbnail(
-                        (self.max_image_size, self.max_image_size),
-                        Image.Resampling.LANCZOS,
-                    )
-                    thumbnail = source_image.convert("RGB")
-                    image_data = np.asarray(thumbnail).copy()
+                source_image = Image.fromarray(read_image(image_path))
+                source_image.thumbnail(
+                    (self.max_image_size, self.max_image_size),
+                    Image.Resampling.LANCZOS,
+                )
+                image_data = np.asarray(source_image).copy()
 
-                scale_x = thumbnail.width / camera["width"]
-                scale_y = thumbnail.height / camera["height"]
+                scale_x = source_image.width / camera["width"]
+                scale_y = source_image.height / camera["height"]
                 focal_length = [
                     focal_length[0] * scale_x,
                     focal_length[1] * scale_y,
@@ -157,7 +163,7 @@ class Visualizer:
                     principal_point[0] * scale_x,
                     principal_point[1] * scale_y,
                 ]
-                resolution = [thumbnail.width, thumbnail.height]
+                resolution = [source_image.width, source_image.height]
 
             entity_path = f"world/cameras/{image_id}"
             rotation = _quaternion_to_rotation_matrix(image["qvec"])
@@ -195,6 +201,7 @@ def create_visualizer(config: VisualizerConfig) -> Visualizer:
         output_dir=config.output_dir,
         colmap_point_radius=config.colmap_point_radius,
         max_colmap_points=config.max_colmap_points,
+        visualize_camera_images=config.visualize_camera_images,
         max_image_size=config.max_image_size,
         image_opacity=config.image_opacity,
     )

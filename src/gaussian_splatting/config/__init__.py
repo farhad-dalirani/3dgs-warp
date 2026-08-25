@@ -1,3 +1,4 @@
+from gaussian_splatting.config.dataset import DatasetConfig
 from gaussian_splatting.config.visualizer import VisualizerConfig
 
-__all__ = ["VisualizerConfig"]
+__all__ = ["DatasetConfig", "VisualizerConfig"]
