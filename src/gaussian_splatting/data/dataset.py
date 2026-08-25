@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Any
 
 from gaussian_splatting.config import DatasetConfig
+from gaussian_splatting.data.camera import Camera
 from gaussian_splatting.data.colmap import (
     read_cameras_binary,
     read_images_binary,
@@ -142,6 +143,22 @@ class ColmapDataset:
             KeyError: If ``point3D_id`` does not exist.
         """
         return self.points3D[point3D_id]
+
+    def get_camera_view(self, image_id: int) -> Camera:
+        """Get a camera representation for a registered COLMAP image.
+
+        Args:
+            image_id: ID from COLMAP's ``images.bin``.
+
+        Returns:
+            Camera containing the image's intrinsics and world-to-camera pose.
+
+        Raises:
+            KeyError: If the image or its referenced camera does not exist.
+        """
+        image = self.get_registered_image(image_id)
+        camera = self.get_camera(image["camera_id"])
+        return Camera.from_colmap(camera, image)
 
 
 def create_colmap_dataset(config: DatasetConfig) -> ColmapDataset:

@@ -7,32 +7,7 @@ import rerun as rr
 from PIL import Image
 
 from gaussian_splatting.config import VisualizerConfig
-from gaussian_splatting.data import read_image
-from gaussian_splatting.data.colmap import camera_params_to_dict
-
-
-def _quaternion_to_rotation_matrix(qvec: np.ndarray) -> np.ndarray:
-    qw, qx, qy, qz = qvec / np.linalg.norm(qvec)
-    return np.array(
-        [
-            [
-                1 - 2 * (qy**2 + qz**2),
-                2 * (qx * qy - qw * qz),
-                2 * (qx * qz + qw * qy),
-            ],
-            [
-                2 * (qx * qy + qw * qz),
-                1 - 2 * (qx**2 + qz**2),
-                2 * (qy * qz - qw * qx),
-            ],
-            [
-                2 * (qx * qz - qw * qy),
-                2 * (qy * qz + qw * qx),
-                1 - 2 * (qx**2 + qy**2),
-            ],
-        ],
-        dtype=np.float64,
-    )
+from gaussian_splatting.data import Camera, read_image
 
 
 class Visualizer:
@@ -125,13 +100,10 @@ class Visualizer:
         """
         for image_id, image in images.items():
             camera = cameras[image["camera_id"]]
-            named_params = camera_params_to_dict(camera)
-            if "f" in named_params:
-                focal_length = [named_params["f"], named_params["f"]]
-            else:
-                focal_length = [named_params["fx"], named_params["fy"]]
-            principal_point = [named_params["cx"], named_params["cy"]]
-            resolution = [camera["width"], camera["height"]]
+            camera_view = Camera.from_colmap(camera, image)
+            focal_length = [camera_view.fx, camera_view.fy]
+            principal_point = [camera_view.cx, camera_view.cy]
+            resolution = [camera_view.width, camera_view.height]
             image_data = None
 
             if self.visualize_camera_images and image_paths is not None:
@@ -166,12 +138,11 @@ class Visualizer:
                 resolution = [source_image.width, source_image.height]
 
             entity_path = f"world/cameras/{image_id}"
-            rotation = _quaternion_to_rotation_matrix(image["qvec"])
             rr.log(
                 entity_path,
                 rr.Transform3D(
-                    translation=image["tvec"],
-                    mat3x3=rotation,
+                    translation=camera_view.translation,
+                    mat3x3=camera_view.rotation,
                     from_parent=True,
                 ),
             )
