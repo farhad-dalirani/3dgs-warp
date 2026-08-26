@@ -7,11 +7,10 @@ import rerun as rr
 from PIL import Image
 
 from gaussian_splatting.config import VisualizerConfig
-from gaussian_splatting.data import Camera, read_image
+from gaussian_splatting.data import ColmapDataset, read_image
 
 
 class Visualizer:
-
     def __init__(
         self,
         spawn: bool = True,
@@ -52,9 +51,9 @@ class Visualizer:
 
     def log_colmap_sparse_points(self, xyz: np.ndarray, rgb: np.ndarray) -> None:
 
-        assert (
-            xyz.shape == rgb.shape
-        ), "Input pointcloud and its corresponding color should have same shape."
+        assert xyz.shape == rgb.shape, (
+            "Input pointcloud and its corresponding color should have same shape."
+        )
 
         if self.max_colmap_points is not None and len(xyz) > self.max_colmap_points:
             idx = np.random.choice(
@@ -77,41 +76,47 @@ class Visualizer:
             ),
         )
 
-    def log_colmap_camera_poses(
-        self,
-        cameras: dict,
-        images: dict,
-        image_paths: dict[str, Path] | None = None,
-    ) -> None:
-        """Log COLMAP camera poses, intrinsics, and optional source images.
+    def log_dataset(self, dataset: ColmapDataset) -> None:
+        """Log a COLMAP dataset's sparse points, cameras, and source images.
 
         Args:
-            cameras: Camera intrinsics returned by ``read_cameras_binary``.
-            images: Registered images and poses returned by
-                ``read_images_binary``.
-            image_paths: Optional mapping returned by ``read_image_dir``. Its
-                COLMAP-relative image names are used to attach source images
-                to their camera frustums. The mapping is ignored when
-                ``visualize_camera_images`` is disabled.
+            dataset: Dataset providing reconstructed points and processed
+                PyTorch camera objects.
+        """
+        if dataset.points3D:
+            xyz = np.stack([point["xyz"] for point in dataset.points3D.values()])
+            rgb = np.stack([point["rgb"] for point in dataset.points3D.values()])
+            self.log_colmap_sparse_points(xyz=xyz, rgb=rgb)
+
+        self._log_dataset_cameras(dataset)
+
+    def _log_dataset_cameras(
+        self,
+        dataset: ColmapDataset,
+    ) -> None:
+        """Log the camera poses, intrinsics, and images in a dataset.
+
+        Args:
+            dataset: Dataset providing camera objects and source-image paths.
+
         Raises:
-            KeyError: If an image references a camera ID absent from
-                ``cameras``, or its name is absent from ``image_paths``.
+            KeyError: If an image references a missing camera or image path.
             FileNotFoundError: If a source image path does not exist.
         """
-        for image_id, image in images.items():
-            camera = cameras[image["camera_id"]]
-            camera_view = Camera.from_colmap(camera, image)
+        for image_id in dataset.image_ids:
+            image = dataset.get_registered_image(image_id)
+            camera_view = dataset.get_camera(image_id)
             focal_length = [camera_view.fx, camera_view.fy]
             principal_point = [camera_view.cx, camera_view.cy]
             resolution = [camera_view.width, camera_view.height]
             image_data = None
 
-            if self.visualize_camera_images and image_paths is not None:
+            if self.visualize_camera_images:
                 try:
-                    image_path = image_paths[image["name"]]
+                    image_path = dataset.image_paths[image["name"]]
                 except KeyError as error:
                     raise KeyError(
-                        f"COLMAP image is absent from image_paths: {image['name']}"
+                        f"COLMAP image is absent from dataset paths: {image['name']}"
                     ) from error
                 if not image_path.is_file():
                     raise FileNotFoundError(
@@ -125,8 +130,8 @@ class Visualizer:
                 )
                 image_data = np.asarray(source_image).copy()
 
-                scale_x = source_image.width / camera["width"]
-                scale_y = source_image.height / camera["height"]
+                scale_x = source_image.width / camera_view.width
+                scale_y = source_image.height / camera_view.height
                 focal_length = [
                     focal_length[0] * scale_x,
                     focal_length[1] * scale_y,
@@ -143,7 +148,7 @@ class Visualizer:
                 rr.Transform3D(
                     translation=camera_view.translation,
                     mat3x3=camera_view.rotation,
-                    from_parent=True,
+                    relation=rr.TransformRelation.ChildFromParent,
                 ),
             )
             rr.log(

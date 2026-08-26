@@ -3,8 +3,6 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-import numpy as np
-
 from gaussian_splatting.config import DatasetConfig, VisualizerConfig
 from gaussian_splatting.data import create_colmap_dataset
 from gaussian_splatting.visualization import create_visualizer
@@ -155,19 +153,10 @@ def _visualize_dataset(args: argparse.Namespace) -> int:
         )
     )
 
-    if dataset.points3D:
-        xyz = np.array([point["xyz"] for point in dataset.points3D.values()])
-        rgb = np.array([point["rgb"] for point in dataset.points3D.values()])
-        visualizer.log_colmap_sparse_points(xyz=xyz, rgb=rgb)
-    visualizer.log_colmap_camera_poses(
-        cameras=dataset.cameras,
-        images=dataset.images,
-        image_paths=dataset.image_paths,
-    )
+    visualizer.log_dataset(dataset)
 
     print(
-        f"Visualized {len(dataset.points3D)} points and "
-        f"{len(dataset.images)} cameras."
+        f"Visualized {len(dataset.points3D)} points and {len(dataset.images)} cameras."
     )
     if visualizer.recording_path is not None:
         print(f"Recording: {visualizer.recording_path}")
