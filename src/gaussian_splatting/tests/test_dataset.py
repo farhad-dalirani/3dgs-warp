@@ -1,3 +1,4 @@
+import numpy as np
 import torch
 
 from gaussian_splatting.config import DatasetConfig
@@ -54,3 +55,44 @@ def test_training_view_sampling_uses_only_training_ids() -> None:
     sampled_ids = {dataset.sample_training_view(generator=generator) for _ in range(20)}
 
     assert sampled_ids <= set(dataset.train_image_ids)
+
+
+def test_get_point_cloud_returns_aligned_sorted_float_tensors() -> None:
+    dataset = make_dataset_with_ids()
+    dataset.points3D = {
+        8: {
+            "xyz": np.array([8.0, 1.0, 2.0]),
+            "rgb": np.array([255, 128, 0], dtype=np.uint8),
+        },
+        3: {
+            "xyz": np.array([3.0, 4.0, 5.0]),
+            "rgb": np.array([0, 64, 255], dtype=np.uint8),
+        },
+    }
+
+    positions, colors = dataset.get_point_cloud()
+
+    assert positions.dtype == torch.float32
+    assert colors.dtype == torch.float32
+    assert positions.device.type == "cpu"
+    assert colors.device.type == "cpu"
+    torch.testing.assert_close(
+        positions,
+        torch.tensor([[3.0, 4.0, 5.0], [8.0, 1.0, 2.0]]),
+    )
+    torch.testing.assert_close(
+        colors,
+        torch.tensor([[0.0, 64.0 / 255.0, 1.0], [1.0, 128.0 / 255.0, 0.0]]),
+    )
+
+
+def test_get_point_cloud_handles_empty_reconstruction() -> None:
+    dataset = make_dataset_with_ids()
+    dataset.points3D = {}
+
+    positions, colors = dataset.get_point_cloud()
+
+    assert positions.shape == (0, 3)
+    assert colors.shape == (0, 3)
+    assert positions.dtype == torch.float32
+    assert colors.dtype == torch.float32

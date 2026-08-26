@@ -236,6 +236,39 @@ class ColmapDataset:
         """
         return self.points3D[point3D_id]
 
+    def get_point_cloud(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return sparse COLMAP point positions and colors in matching order.
+
+        Returns:
+            A tuple containing:
+
+            - CPU ``float32`` world-space positions with shape ``(N, 3)``.
+            - CPU ``float32`` RGB colors with shape ``(N, 3)`` and values in
+              the range 0--1.
+
+            Both tensors are ordered by ascending COLMAP point ID. An empty
+            reconstruction returns two tensors with shape ``(0, 3)``.
+        """
+        if not self.points3D:
+            empty = torch.empty((0, 3), dtype=torch.float32)
+            return empty, empty.clone()
+
+        point_ids = sorted(self.points3D)
+        positions = torch.stack(
+            [torch.from_numpy(self.points3D[point_id]["xyz"]) for point_id in point_ids]
+        ).to(dtype=torch.float32)
+        colors = (
+            torch.stack(
+                [
+                    torch.from_numpy(self.points3D[point_id]["rgb"])
+                    for point_id in point_ids
+                ]
+            )
+            .to(dtype=torch.float32)
+            .div_(255.0)
+        )
+        return positions, colors
+
     def get_camera(self, image_id: int) -> Camera:
         """Get a domain camera for a registered COLMAP image.
 
