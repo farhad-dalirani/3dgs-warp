@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-import numpy as np
+import torch
 
 from gaussian_splatting.data.colmap import (
     ColmapCameraRecord,
@@ -23,8 +23,8 @@ class Camera:
         fy: Vertical focal length in pixels.
         cx: Principal-point x coordinate in pixels.
         cy: Principal-point y coordinate in pixels.
-        rotation: World-to-camera rotation matrix of shape ``(3, 3)``.
-        translation: World-to-camera translation vector of shape ``(3,)``.
+        rotation: World-to-camera rotation tensor with shape ``(3, 3)``.
+        translation: World-to-camera translation tensor with shape ``(3,)``.
     """
 
     width: int
@@ -33,8 +33,8 @@ class Camera:
     fy: float
     cx: float
     cy: float
-    rotation: np.ndarray
-    translation: np.ndarray
+    rotation: torch.Tensor
+    translation: torch.Tensor
 
     @classmethod
     def from_colmap(
@@ -76,49 +76,59 @@ class Camera:
             fy=fy,
             cx=params["cx"],
             cy=params["cy"],
-            rotation=quaternion_to_rotation_matrix(image["qvec"]),
-            translation=np.asarray(image["tvec"], dtype=np.float64),
+            rotation=torch.as_tensor(
+                quaternion_to_rotation_matrix(image["qvec"]),
+                dtype=torch.float32,
+            ),
+            translation=torch.as_tensor(image["tvec"], dtype=torch.float32),
         )
 
     @property
-    def intrinsic_matrix(self) -> np.ndarray:
+    def intrinsic_matrix(self) -> torch.Tensor:
         """Return the 3x3 camera intrinsic matrix."""
-        return np.array(
+        return self.rotation.new_tensor(
             [[self.fx, 0.0, self.cx], [0.0, self.fy, self.cy], [0.0, 0.0, 1.0]],
-            dtype=np.float64,
         )
 
     @property
-    def world_to_camera(self) -> np.ndarray:
+    def world_to_camera(self) -> torch.Tensor:
         """Return the 4x4 homogeneous world-to-camera transform."""
-        transform = np.eye(4, dtype=np.float64)
+        transform = torch.eye(
+            4,
+            dtype=self.rotation.dtype,
+            device=self.rotation.device,
+        )
         transform[:3, :3] = self.rotation
         transform[:3, 3] = self.translation
         return transform
 
     @property
-    def camera_to_world(self) -> np.ndarray:
+    def camera_to_world(self) -> torch.Tensor:
         """Return the 4x4 homogeneous camera-to-world transform."""
-        transform = np.eye(4, dtype=np.float64)
-        transform[:3, :3] = self.rotation.T
+        transform = torch.eye(
+            4,
+            dtype=self.rotation.dtype,
+            device=self.rotation.device,
+        )
+        transform[:3, :3] = self.rotation.mT
         transform[:3, 3] = self.camera_center
         return transform
 
     @property
-    def camera_center(self) -> np.ndarray:
+    def camera_center(self) -> torch.Tensor:
         """Return the camera center in world coordinates."""
-        return -(self.rotation.T @ self.translation)
+        return -(self.rotation.mT @ self.translation)
 
     @property
-    def projection_matrix(self) -> np.ndarray:
+    def projection_matrix(self) -> torch.Tensor:
         """Return the 3x4 world-to-image projection matrix ``K [R | t]``."""
         return self.intrinsic_matrix @ self.world_to_camera[:3]
 
-    def project(self, points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def project(self, points: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Project world-space 3D points into image pixels.
 
         Args:
-            points: Array of shape ``(N, 3)`` containing world-space points.
+            points: Tensor of shape ``(N, 3)`` containing world-space points.
 
         Returns:
             A tuple containing pixel coordinates with shape ``(N, 2)`` and
@@ -128,14 +138,40 @@ class Camera:
         Raises:
             ValueError: If ``points`` does not have shape ``(N, 3)``.
         """
-        points = np.asarray(points, dtype=np.float64)
         if points.ndim != 2 or points.shape[1] != 3:
             raise ValueError(f"Expected points shape (N, 3), received {points.shape}")
+        if points.device != self.rotation.device:
+            raise ValueError(
+                "Points and camera must be on the same device; "
+                f"received {points.device} and {self.rotation.device}"
+            )
+        if points.dtype != self.rotation.dtype:
+            raise ValueError(
+                "Points and camera must have the same dtype; "
+                f"received {points.dtype} and {self.rotation.dtype}"
+            )
 
-        camera_points = points @ self.rotation.T + self.translation
+        camera_points = points @ self.rotation.mT + self.translation
         depths = camera_points[:, 2]
         normalized = camera_points[:, :2] / depths[:, None]
-        pixels = normalized * np.array([self.fx, self.fy]) + np.array(
-            [self.cx, self.cy]
-        )
+        focal_length = points.new_tensor([self.fx, self.fy])
+        principal_point = points.new_tensor([self.cx, self.cy])
+        pixels = normalized * focal_length + principal_point
         return pixels, depths
+
+    def to(
+        self,
+        device: torch.device | str | None = None,
+        dtype: torch.dtype | None = None,
+    ) -> "Camera":
+        """Return a camera with its tensors moved to a device or dtype."""
+        return Camera(
+            width=self.width,
+            height=self.height,
+            fx=self.fx,
+            fy=self.fy,
+            cx=self.cx,
+            cy=self.cy,
+            rotation=self.rotation.to(device=device, dtype=dtype),
+            translation=self.translation.to(device=device, dtype=dtype),
+        )

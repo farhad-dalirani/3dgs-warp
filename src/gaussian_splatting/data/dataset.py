@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import torch
+
 from gaussian_splatting.config import DatasetConfig
 from gaussian_splatting.data.camera import Camera
 from gaussian_splatting.data.colmap import (
@@ -93,12 +95,16 @@ class ColmapDataset:
         """
         image = self.get_registered_image(image_id)
         image_path = self.image_paths[image["name"]]
+        pixels = torch.from_numpy(read_image(image_path))
+        pixels = (
+            pixels.permute(2, 0, 1).contiguous().to(dtype=torch.float32).div_(255.0)
+        )
         return DatasetSample(
             image_id=image_id,
-            pixels=read_image(image_path),
+            pixels=pixels,
             image_path=image_path,
             camera=self.get_camera(image_id),
-            registered_image=image,
+            colmap_image=image,
         )
 
     def get_camera_record(self, camera_id: int) -> ColmapCameraRecord:
