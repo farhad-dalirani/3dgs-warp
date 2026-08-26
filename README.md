@@ -15,19 +15,19 @@ The goal is to provide a clean, accessible, and extensible codebase for understa
 
 ## Quick Installation
 
-### 1. Create a virtual environment
+1. Create a virtual environment
 
 ``` bash
 make venv
 ```
 
-### 2. Activate it
+2. Activate it
 
 ``` bash
 source .venv/bin/activate
 ```
 
-### 3. Install Dependencies and CUDA-Enabled PyTorch
+3. Install Dependencies and CUDA-Enabled PyTorch
 
 ``` bash
 make install-gpu
@@ -35,7 +35,7 @@ make install-dev
 ```
 If you want to change the version of cuda enabled torch (currently CUDA 12.8), you can modify install-gpu section in `Makefile`.
 
-### 4. Verify GPU support
+4. Verify GPU support
 
 ``` bash
 make check-gpu
@@ -62,20 +62,20 @@ If you only have input images, run COLMAP [3] first to generate the required SfM
 
 ### Visualize a Dataset
 
-Visualize an input dataset, including its sparse 3D point cloud, camera poses and frustums, and source images:
+Visualize an input dataset, including its sparse 3D point cloud, camera poses and frustums, source images, and train/test split:
 
 ```bash
 gaussian-splatting visualize-dataset /path/to/scene
 ```
 
-This opens Rerun and saves a recording to `outputs/rerun/`. See the config
+This opens the Rerun visualizer and saves a recording to the specified path (default: ./outputs/rerun/). See the config
 classes for default values (src/gaussian_splatting/config) and run the following command for available options:
 
 ```bash
 gaussian-splatting visualize-dataset --help
 ```
 
-Saved dataset visualizations can be opened again with Rerun:
+Saved visualizations can be opened again with Rerun:
 
 ```bash
 rerun /path/to/rerun/saved/run/XXXX.rrd
