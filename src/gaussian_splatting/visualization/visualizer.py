@@ -21,11 +21,19 @@ class Visualizer:
         visualize_camera_images: bool = True,
         max_image_size: int = 256,
         image_opacity: float = 0.75,
+        train_camera_color: tuple[int, int, int] = (80, 180, 255),
+        test_camera_color: tuple[int, int, int] = (255, 120, 80),
+        camera_image_plane_distance: float = 0.4,
+        camera_line_width: float = 0.003,
     ) -> None:
         self.spawn = spawn
         self.visualize_camera_images = visualize_camera_images
         self.max_image_size = max_image_size
         self.image_opacity = image_opacity
+        self.train_camera_color = train_camera_color
+        self.test_camera_color = test_camera_color
+        self.camera_image_plane_distance = camera_image_plane_distance
+        self.camera_line_width = camera_line_width
 
         # Initiate Rerun and persist every visualization in a unique recording.
         rr.init("3DGaussianSplatting", spawn=self.spawn)
@@ -103,7 +111,12 @@ class Visualizer:
             KeyError: If an image references a missing camera or image path.
             FileNotFoundError: If a source image path does not exist.
         """
+        test_image_ids = set(dataset.test_image_ids)
         for image_id in dataset.image_ids:
+            split = "test" if image_id in test_image_ids else "train"
+            camera_color = (
+                self.test_camera_color if split == "test" else self.train_camera_color
+            )
             image = dataset.get_registered_image(image_id)
             camera_view = dataset.get_camera(image_id)
             focal_length = [camera_view.fx, camera_view.fy]
@@ -142,7 +155,7 @@ class Visualizer:
                 ]
                 resolution = [source_image.width, source_image.height]
 
-            entity_path = f"world/cameras/{image_id}"
+            entity_path = f"world/cameras/{split}/{image_id}"
             rr.log(
                 entity_path,
                 rr.Transform3D(
@@ -158,6 +171,9 @@ class Visualizer:
                     focal_length=focal_length,
                     principal_point=principal_point,
                     camera_xyz=rr.ViewCoordinates.RDF,
+                    color=camera_color,
+                    image_plane_distance=self.camera_image_plane_distance,
+                    line_width=self.camera_line_width,
                 ),
             )
 
@@ -180,4 +196,8 @@ def create_visualizer(config: VisualizerConfig) -> Visualizer:
         visualize_camera_images=config.visualize_camera_images,
         max_image_size=config.max_image_size,
         image_opacity=config.image_opacity,
+        train_camera_color=config.train_camera_color,
+        test_camera_color=config.test_camera_color,
+        camera_image_plane_distance=config.camera_image_plane_distance,
+        camera_line_width=config.camera_line_width,
     )
