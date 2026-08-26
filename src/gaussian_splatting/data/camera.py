@@ -76,9 +76,8 @@ class Camera:
             fy=fy,
             cx=params["cx"],
             cy=params["cy"],
-            rotation=torch.as_tensor(
-                quaternion_to_rotation_matrix(image["qvec"]),
-                dtype=torch.float32,
+            rotation=quaternion_to_rotation_matrix(
+                torch.as_tensor(image["qvec"], dtype=torch.float32)
             ),
             translation=torch.as_tensor(image["tvec"], dtype=torch.float32),
         )
