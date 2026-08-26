@@ -1,0 +1,56 @@
+import torch
+
+from gaussian_splatting.config import DatasetConfig
+from gaussian_splatting.data.dataset import ColmapDataset
+
+
+def make_dataset_with_ids(*image_ids: int) -> ColmapDataset:
+    dataset = ColmapDataset.__new__(ColmapDataset)
+    dataset.image_ids = image_ids
+    return dataset
+
+
+def test_dataset_config_rejects_invalid_test_fraction() -> None:
+    for fraction in (-0.1, 1.0):
+        try:
+            DatasetConfig(root_dir=".", test_fraction=fraction)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Expected test_fraction={fraction} to fail")
+
+
+def test_split_is_reproducible_disjoint_and_complete() -> None:
+    dataset = make_dataset_with_ids(*range(1, 11))
+
+    first = dataset._split_image_ids(test_fraction=0.2, split_seed=7)
+    second = dataset._split_image_ids(test_fraction=0.2, split_seed=7)
+    train_ids, test_ids = first
+
+    assert first == second
+    assert len(test_ids) == 2
+    assert set(train_ids).isdisjoint(test_ids)
+    assert set(train_ids) | set(test_ids) == set(dataset.image_ids)
+
+
+def test_zero_test_fraction_assigns_every_view_to_training() -> None:
+    dataset = make_dataset_with_ids(3, 8, 13)
+
+    train_ids, test_ids = dataset._split_image_ids(
+        test_fraction=0.0,
+        split_seed=0,
+    )
+
+    assert train_ids == dataset.image_ids
+    assert test_ids == ()
+
+
+def test_training_view_sampling_uses_only_training_ids() -> None:
+    dataset = make_dataset_with_ids(1, 2, 3, 4)
+    dataset.train_image_ids = (1, 3)
+    dataset.get_by_image_id = lambda image_id: image_id  # type: ignore[method-assign]
+    generator = torch.Generator().manual_seed(4)
+
+    sampled_ids = {dataset.sample_training_view(generator=generator) for _ in range(20)}
+
+    assert sampled_ids <= set(dataset.train_image_ids)

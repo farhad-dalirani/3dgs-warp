@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Iterator, Literal
 
 import torch
 
@@ -30,6 +31,8 @@ class ColmapDataset:
         points3D: Sparse reconstructed points keyed by 3D point ID.
         image_ids: Sorted tuple mapping positional dataset indices to COLMAP
             image IDs.
+        train_image_ids: Ordered COLMAP image IDs assigned to training.
+        test_image_ids: Ordered COLMAP image IDs held out for evaluation.
     """
 
     def __init__(
@@ -38,7 +41,14 @@ class ColmapDataset:
         cameras_path: str | Path,
         images_bin_path: str | Path,
         points3D_path: str | Path,
+        test_fraction: float = 0.1,
+        split_seed: int = 0,
     ) -> None:
+        if not 0.0 <= test_fraction < 1.0:
+            raise ValueError(
+                f"test_fraction must be in [0, 1), received {test_fraction}"
+            )
+
         self.image_paths = read_image_dir(images_dir)
         self.cameras: dict[int, ColmapCameraRecord] = read_cameras_binary(cameras_path)
         self.images: dict[int, ColmapImageRecord] = read_images_binary(images_bin_path)
@@ -46,6 +56,10 @@ class ColmapDataset:
             points3D_path
         )
         self.image_ids = tuple(sorted(self.images))
+        self.train_image_ids, self.test_image_ids = self._split_image_ids(
+            test_fraction=test_fraction,
+            split_seed=split_seed,
+        )
 
         missing_images = sorted(
             image["name"]
@@ -64,6 +78,76 @@ class ColmapDataset:
     def __len__(self) -> int:
         """Return the number of registered COLMAP images."""
         return len(self.image_ids)
+
+    def _split_image_ids(
+        self,
+        test_fraction: float,
+        split_seed: int,
+    ) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        """Create reproducible train and test partitions of the image IDs."""
+        image_count = len(self.image_ids)
+        if image_count < 2 or test_fraction == 0.0:
+            return self.image_ids, ()
+
+        test_count = min(max(round(image_count * test_fraction), 1), image_count - 1)
+        generator = torch.Generator().manual_seed(split_seed)
+        permutation = torch.randperm(image_count, generator=generator).tolist()
+        test_indexes = set(permutation[:test_count])
+        train_ids = tuple(
+            image_id
+            for index, image_id in enumerate(self.image_ids)
+            if index not in test_indexes
+        )
+        test_ids = tuple(
+            image_id
+            for index, image_id in enumerate(self.image_ids)
+            if index in test_indexes
+        )
+        return train_ids, test_ids
+
+    def get_split_image_ids(
+        self,
+        split: Literal["train", "test"],
+    ) -> tuple[int, ...]:
+        """Return the ordered COLMAP image IDs belonging to a split."""
+        if split == "train":
+            return self.train_image_ids
+        if split == "test":
+            return self.test_image_ids
+        raise ValueError(f"Unknown dataset split: {split}")
+
+    def iter_split(
+        self,
+        split: Literal["train", "test"],
+    ) -> Iterator[DatasetSample]:
+        """Lazily load every sample belonging to a train or test split."""
+        for image_id in self.get_split_image_ids(split):
+            yield self.get_by_image_id(image_id)
+
+    def sample_training_view(
+        self,
+        generator: torch.Generator | None = None,
+    ) -> DatasetSample:
+        """Randomly select and load one training view.
+
+        Args:
+            generator: Optional PyTorch random generator for reproducible
+                sampling. The global CPU generator is used when omitted.
+
+        Returns:
+            A randomly selected training sample.
+
+        Raises:
+            RuntimeError: If the training split is empty.
+        """
+        if not self.train_image_ids:
+            raise RuntimeError("Cannot sample from an empty training split")
+        index = torch.randint(
+            len(self.train_image_ids),
+            size=(),
+            generator=generator,
+        ).item()
+        return self.get_by_image_id(self.train_image_ids[index])
 
     def __getitem__(self, index: int) -> DatasetSample:
         """Load a sample by its zero-based dataset index.
@@ -183,4 +267,6 @@ def create_colmap_dataset(config: DatasetConfig) -> ColmapDataset:
         cameras_path=config.cameras_path,
         images_bin_path=config.images_bin_path,
         points3D_path=config.points3D_path,
+        test_fraction=config.test_fraction,
+        split_seed=config.split_seed,
     )

@@ -7,6 +7,14 @@ class DatasetConfig:
     root_dir: str | Path
     images_dir: str | Path = "images"
     colmap_sparse_dir: str | Path = "sparse/0"
+    test_fraction: float = 0.1
+    split_seed: int = 0
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.test_fraction < 1.0:
+            raise ValueError(
+                f"test_fraction must be in [0, 1), received {self.test_fraction}"
+            )
 
     def _resolve(self, path: str | Path) -> Path:
         path = Path(path)
