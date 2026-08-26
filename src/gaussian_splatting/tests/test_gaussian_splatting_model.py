@@ -96,6 +96,21 @@ def test_scales_are_positive_and_differentiable() -> None:
     assert model.log_scales.grad is not None
 
 
+def test_covariances_have_expected_shape_and_are_differentiable() -> None:
+    model = GaussianSplattingModel(
+        (
+            torch.tensor([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+            torch.full((2, 3), 0.5),
+        )
+    )
+
+    model.covariances.sum().backward()
+
+    assert model.covariances.shape == (2, 3, 3)
+    assert model.log_scales.grad is not None
+    assert model.quaternions.grad is not None
+
+
 @pytest.mark.parametrize("initial_opacity", [0.0, 1.0, -0.1, 1.1])
 def test_model_config_rejects_invalid_initial_opacity(
     initial_opacity: float,

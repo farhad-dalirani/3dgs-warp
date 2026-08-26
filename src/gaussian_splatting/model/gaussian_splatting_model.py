@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 
+from gaussian_splatting.model.covariance import build_covariance_from_parameters
 from gaussian_splatting.utils.nearest_neighbors import nearest_neighbor_distances
 
 
@@ -111,6 +112,14 @@ class GaussianSplattingModel(nn.Module):
     def scales(self) -> torch.Tensor:
         """Return positive Gaussian axis scales with shape ``(N, 3)``."""
         return torch.exp(self.log_scales)
+
+    @property
+    def covariances(self) -> torch.Tensor:
+        """Return 3D covariance matrices with shape ``(N, 3, 3)``."""
+        return build_covariance_from_parameters(
+            log_scales=self.log_scales,
+            qvec=self.quaternions,
+        )
 
     @staticmethod
     def _validate_initial_pointcloud(
