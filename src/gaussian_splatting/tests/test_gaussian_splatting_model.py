@@ -1,0 +1,203 @@
+import pytest
+import torch
+
+from gaussian_splatting.config import GaussianSplattingModelConfig
+from gaussian_splatting.model import (
+    GaussianSplattingModel,
+    create_gaussian_splatting_model,
+)
+
+
+def test_initializes_trainable_gaussian_parameters() -> None:
+    xyz = torch.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    colors = torch.tensor([[1.0, 0.5, 0.0], [0.0, 0.25, 1.0]])
+
+    model = GaussianSplattingModel((xyz, colors))
+
+    assert model.num_gaussians == 2
+    assert model.means.requires_grad
+    assert model.colors.requires_grad
+    assert model.quaternions.requires_grad
+    assert model.opacity_logits.requires_grad
+    assert model.log_scales.requires_grad
+    assert model.log_scales.shape == (2, 3)
+    assert model.dtype == xyz.dtype
+    assert model.device == xyz.device
+    assert model.opacity_logits.dtype == model.dtype
+    assert model.opacity_logits.device == model.device
+    torch.testing.assert_close(model.means, xyz)
+    torch.testing.assert_close(model.colors, colors)
+    torch.testing.assert_close(
+        model.quaternions,
+        torch.tensor([[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]]),
+    )
+    torch.testing.assert_close(model.opacities, torch.full((2, 1), 0.1))
+
+
+def test_opacities_are_constrained_and_differentiable() -> None:
+    model = GaussianSplattingModel((torch.ones((2, 3)), torch.full((2, 3), 0.5)))
+
+    with torch.no_grad():
+        model.opacity_logits.fill_(20.0)
+    model.opacities.sum().backward()
+
+    assert torch.all((model.opacities >= 0) & (model.opacities <= 1))
+    assert model.opacity_logits.grad is not None
+
+
+def test_accepts_custom_initial_opacity() -> None:
+    model = GaussianSplattingModel(
+        (torch.ones((2, 3)), torch.full((2, 3), 0.5)),
+        initial_opacity=0.25,
+    )
+
+    torch.testing.assert_close(model.opacities, torch.full((2, 1), 0.25))
+
+
+def test_initializes_isotropic_log_scales_from_neighbor_rms_distance() -> None:
+    xyz = torch.tensor(
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [3.0, 0.0, 0.0], [4.0, 0.0, 0.0]]
+    )
+    model = GaussianSplattingModel((xyz, torch.full((4, 3), 0.5)))
+
+    expected_scales = torch.tensor(
+        [
+            ((1.0 + 9.0 + 16.0) / 3.0) ** 0.5,
+            ((1.0 + 4.0 + 9.0) / 3.0) ** 0.5,
+            ((1.0 + 4.0 + 9.0) / 3.0) ** 0.5,
+            ((1.0 + 9.0 + 16.0) / 3.0) ** 0.5,
+        ]
+    )
+    expected = expected_scales.log().unsqueeze(1).expand(-1, 3)
+
+    torch.testing.assert_close(model.log_scales, expected)
+
+
+def test_duplicate_points_produce_finite_log_scales() -> None:
+    xyz = torch.zeros((2, 3))
+
+    model = GaussianSplattingModel((xyz, torch.full((2, 3), 0.5)))
+
+    assert torch.isfinite(model.log_scales).all()
+
+
+def test_scales_are_positive_and_differentiable() -> None:
+    model = GaussianSplattingModel(
+        (
+            torch.tensor([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+            torch.full((2, 3), 0.5),
+        )
+    )
+
+    model.scales.sum().backward()
+
+    assert model.scales.shape == (2, 3)
+    assert torch.all(model.scales > 0)
+    assert model.log_scales.grad is not None
+
+
+@pytest.mark.parametrize("initial_opacity", [0.0, 1.0, -0.1, 1.1])
+def test_model_config_rejects_invalid_initial_opacity(
+    initial_opacity: float,
+) -> None:
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        GaussianSplattingModelConfig(initial_opacity=initial_opacity)
+
+
+def test_model_config_rejects_invalid_device() -> None:
+    with pytest.raises(ValueError, match="Invalid model device"):
+        GaussianSplattingModelConfig(device="not-a-device")
+
+
+def test_factory_moves_point_cloud_and_applies_config() -> None:
+    config = GaussianSplattingModelConfig(initial_opacity=0.25, device="cpu")
+
+    model = create_gaussian_splatting_model(
+        (torch.ones((2, 3)), torch.full((2, 3), 0.5)),
+        config,
+    )
+
+    assert model.device == torch.device("cpu")
+    torch.testing.assert_close(model.opacities, torch.full((2, 1), 0.25))
+
+
+def test_factory_auto_device_falls_back_to_cpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+
+    model = create_gaussian_splatting_model(
+        (torch.ones((2, 3)), torch.full((2, 3), 0.5)),
+        GaussianSplattingModelConfig(device="auto"),
+    )
+
+    assert model.device == torch.device("cpu")
+
+
+def test_factory_rejects_unavailable_cuda(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+
+    with pytest.raises(RuntimeError, match="CUDA.*unavailable"):
+        create_gaussian_splatting_model(
+            (torch.ones((2, 3)), torch.full((2, 3), 0.5)),
+            GaussianSplattingModelConfig(device="cuda"),
+        )
+
+
+@pytest.mark.parametrize("initial_opacity", [0.0, 1.0, -0.1, 1.1])
+def test_rejects_invalid_initial_opacity(initial_opacity: float) -> None:
+    model = GaussianSplattingModel((torch.ones((2, 3)), torch.full((2, 3), 0.5)))
+
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        model._initialize_opacity_logits(initial_opacity)
+
+
+def test_model_parameters_do_not_alias_input_tensors() -> None:
+    xyz = torch.ones((2, 3))
+    colors = torch.full((2, 3), 0.5)
+    model = GaussianSplattingModel((xyz, colors))
+
+    xyz.zero_()
+    colors.zero_()
+
+    torch.testing.assert_close(model.means, torch.ones((2, 3)))
+    torch.testing.assert_close(model.colors, torch.full((2, 3), 0.5))
+
+
+@pytest.mark.parametrize(
+    ("xyz", "colors", "message"),
+    [
+        (torch.ones(3), torch.ones((1, 3)), "positions shape"),
+        (torch.ones((1, 3)), torch.ones(3), "colors shape"),
+        (torch.ones((2, 3)), torch.ones((1, 3)), "same shape"),
+        (torch.empty((0, 3)), torch.empty((0, 3)), "at least two points"),
+        (torch.ones((1, 3)), torch.ones((1, 3)), "at least two points"),
+        (
+            torch.ones((2, 3)),
+            torch.tensor([[1.1, 0.0, 0.0], [0.5, 0.5, 0.5]]),
+            "range",
+        ),
+        (
+            torch.ones((2, 3), dtype=torch.float32),
+            torch.ones((2, 3), dtype=torch.float64),
+            "same dtype and device",
+        ),
+    ],
+)
+def test_rejects_invalid_point_clouds(
+    xyz: torch.Tensor,
+    colors: torch.Tensor,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        GaussianSplattingModel((xyz, colors))
+
+
+def test_rejects_non_floating_tensors() -> None:
+    with pytest.raises(TypeError, match="positions"):
+        GaussianSplattingModel(
+            (torch.ones((1, 3), dtype=torch.int64), torch.ones((1, 3)))
+        )
+
+    with pytest.raises(TypeError, match="colors"):
+        GaussianSplattingModel(
+            (torch.ones((1, 3)), torch.ones((1, 3), dtype=torch.int64))
+        )
