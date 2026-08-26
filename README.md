@@ -43,7 +43,7 @@ make check-gpu
 ## How To Use
 
 ### Data
-We use the [**Mip-NeRF 360**](https://jonbarron.info/mipnerf360/) dataset [2], which contains several indoor and outdoor scenes. The dataset already includes the **COLMAP Structure-from-Motion (SfM)** reconstruction, including camera intrinsics, camera poses, and the sparse 3D point cloud, so no additional SfM preprocessing is required.
+We use the [Mip-NeRF 360](https://jonbarron.info/mipnerf360/) dataset [2], which contains several indoor and outdoor scenes. The dataset already includes the **COLMAP Structure-from-Motion (SfM)** reconstruction, including camera intrinsics, camera poses, and the sparse 3D point cloud, so no additional SfM preprocessing is required.
 
 ***Custom scenes*** are also supported, but they must be prepared in the same COLMAP-compatible format. At minimum, provide:
 
