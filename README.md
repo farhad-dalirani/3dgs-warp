@@ -10,6 +10,7 @@ The goal is to provide a clean, accessible, and extensible codebase for understa
 - **Fully configurable**: training, rendering, optimization, and model parameters can be easily customized.
 - **Easy to modify and extend**: the codebase is structured with experimentation and research in mind.
 - **Thoroughly documented**: implementations are accompanied by documentation to make the underlying ideas and algorithms easier to follow.
+- **Interactive visualization**: visualize input datasets, monitor training and optimization step by step, and inspect rendered results in Rerun, including COLMAP point clouds, train/test camera views, and source images.
 
 
 ## Quick Installation
