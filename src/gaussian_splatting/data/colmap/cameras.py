@@ -3,6 +3,7 @@ from pathlib import Path
 import numpy as np
 
 from gaussian_splatting.data.colmap._binary import read_next_bytes
+from gaussian_splatting.data.colmap.types import ColmapCameraRecord
 
 COLMAP_CAMERA_MODELS = {
     0: ("SIMPLE_PINHOLE", 3),
@@ -59,7 +60,7 @@ COLMAP_CAMERA_PARAM_NAMES = {
 }
 
 
-def read_cameras_binary(path: str | Path) -> dict:
+def read_cameras_binary(path: str | Path) -> dict[int, ColmapCameraRecord]:
     """Read camera intrinsics from a COLMAP binary model file.
 
     Args:
@@ -117,7 +118,7 @@ def read_cameras_binary(path: str | Path) -> dict:
     return cameras
 
 
-def camera_params_to_dict(camera: dict) -> dict[str, float]:
+def camera_params_to_dict(camera: ColmapCameraRecord) -> dict[str, float]:
     """Convert one COLMAP camera's parameter array to named values.
 
     Args:
@@ -149,7 +150,9 @@ def camera_params_to_dict(camera: dict) -> dict[str, float]:
     return {name: float(value) for name, value in zip(names, params, strict=True)}
 
 
-def get_named_camera_params(cameras: dict) -> dict[int, dict[str, float]]:
+def get_named_camera_params(
+    cameras: dict[int, ColmapCameraRecord],
+) -> dict[int, dict[str, float]]:
     """Convert parameter arrays for multiple COLMAP cameras to named values.
 
     Args:

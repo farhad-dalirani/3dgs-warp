@@ -1,14 +1,17 @@
 from pathlib import Path
-from typing import Any
 
 from gaussian_splatting.config import DatasetConfig
 from gaussian_splatting.data.camera import Camera
 from gaussian_splatting.data.colmap import (
+    ColmapCameraRecord,
+    ColmapImageRecord,
+    ColmapPoint3DRecord,
     read_cameras_binary,
     read_images_binary,
     read_points3D_binary,
 )
 from gaussian_splatting.data.images import read_image, read_image_dir
+from gaussian_splatting.data.sample import DatasetSample
 
 
 class ColmapDataset:
@@ -35,9 +38,11 @@ class ColmapDataset:
         points3D_path: str | Path,
     ) -> None:
         self.image_paths = read_image_dir(images_dir)
-        self.cameras = read_cameras_binary(cameras_path)
-        self.images = read_images_binary(images_bin_path)
-        self.points3D = read_points3D_binary(points3D_path)
+        self.cameras: dict[int, ColmapCameraRecord] = read_cameras_binary(cameras_path)
+        self.images: dict[int, ColmapImageRecord] = read_images_binary(images_bin_path)
+        self.points3D: dict[int, ColmapPoint3DRecord] = read_points3D_binary(
+            points3D_path
+        )
         self.image_ids = tuple(sorted(self.images))
 
         missing_images = sorted(
@@ -51,25 +56,22 @@ class ColmapDataset:
             if remainder > 0:
                 preview += f", and {remainder} more"
             raise FileNotFoundError(
-                f"{len(missing_images)} registered COLMAP images are missing: "
-                f"{preview}"
+                f"{len(missing_images)} registered COLMAP images are missing: {preview}"
             )
 
     def __len__(self) -> int:
         """Return the number of registered COLMAP images."""
         return len(self.image_ids)
 
-    def __getitem__(self, index: int) -> dict[str, Any]:
+    def __getitem__(self, index: int) -> DatasetSample:
         """Load a sample by its zero-based dataset index.
 
         Args:
             index: Position in the sorted sequence of registered image IDs.
 
         Returns:
-            A dictionary containing ``image_id``, RGB ``pixels``,
-            ``image_path``, the referenced ``camera`` dictionary, and all
-            fields from the COLMAP image record: ``qvec``, ``tvec``,
-            ``camera_id``, ``name``, ``xys``, and ``point3D_ids``.
+            A typed sample containing pixels, a domain camera, and the raw
+            registered-image record.
 
         Raises:
             IndexError: If ``index`` is outside the dataset.
@@ -77,30 +79,30 @@ class ColmapDataset:
         image_id = self.image_ids[index]
         return self.get_by_image_id(image_id)
 
-    def get_by_image_id(self, image_id: int) -> dict[str, Any]:
+    def get_by_image_id(self, image_id: int) -> DatasetSample:
         """Load a sample by its COLMAP image ID.
 
         Args:
             image_id: ID from COLMAP's ``images.bin``.
 
         Returns:
-            The same sample dictionary as :meth:`__getitem__`.
+            The same typed sample as :meth:`__getitem__`.
 
         Raises:
             KeyError: If ``image_id`` is not registered in the reconstruction.
         """
         image = self.get_registered_image(image_id)
         image_path = self.image_paths[image["name"]]
-        return {
-            "image_id": image_id,
-            "pixels": read_image(image_path),
-            "image_path": image_path,
-            "camera": self.get_camera(image["camera_id"]),
-            **image,
-        }
+        return DatasetSample(
+            image_id=image_id,
+            pixels=read_image(image_path),
+            image_path=image_path,
+            camera=self.get_camera(image_id),
+            registered_image=image,
+        )
 
-    def get_camera(self, camera_id: int) -> dict[str, Any]:
-        """Get COLMAP camera intrinsics by camera ID.
+    def get_camera_record(self, camera_id: int) -> ColmapCameraRecord:
+        """Get raw COLMAP camera intrinsics by camera ID.
 
         Args:
             camera_id: ID from COLMAP's ``cameras.bin``.
@@ -114,7 +116,7 @@ class ColmapDataset:
         """
         return self.cameras[camera_id]
 
-    def get_registered_image(self, image_id: int) -> dict[str, Any]:
+    def get_registered_image(self, image_id: int) -> ColmapImageRecord:
         """Get COLMAP pose and observations by registered image ID.
 
         Args:
@@ -129,7 +131,7 @@ class ColmapDataset:
         """
         return self.images[image_id]
 
-    def get_point3D(self, point3D_id: int) -> dict[str, Any]:
+    def get_point3D(self, point3D_id: int) -> ColmapPoint3DRecord:
         """Get a sparse COLMAP point by 3D point ID.
 
         Args:
@@ -144,8 +146,8 @@ class ColmapDataset:
         """
         return self.points3D[point3D_id]
 
-    def get_camera_view(self, image_id: int) -> Camera:
-        """Get a camera representation for a registered COLMAP image.
+    def get_camera(self, image_id: int) -> Camera:
+        """Get a domain camera for a registered COLMAP image.
 
         Args:
             image_id: ID from COLMAP's ``images.bin``.
@@ -157,7 +159,7 @@ class ColmapDataset:
             KeyError: If the image or its referenced camera does not exist.
         """
         image = self.get_registered_image(image_id)
-        camera = self.get_camera(image["camera_id"])
+        camera = self.get_camera_record(image["camera_id"])
         return Camera.from_colmap(camera, image)
 
 

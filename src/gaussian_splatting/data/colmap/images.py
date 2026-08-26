@@ -3,9 +3,10 @@ from pathlib import Path
 import numpy as np
 
 from gaussian_splatting.data.colmap._binary import read_next_bytes
+from gaussian_splatting.data.colmap.types import ColmapImageRecord
 
 
-def read_images_binary(path: str | Path) -> dict:
+def read_images_binary(path: str | Path) -> dict[int, ColmapImageRecord]:
     """Read registered images from a COLMAP binary model file.
 
     COLMAP stores the world-to-camera pose as a Hamilton quaternion ``qvec``

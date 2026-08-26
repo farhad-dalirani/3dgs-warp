@@ -2,7 +2,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from gaussian_splatting.data.colmap import camera_params_to_dict
+from gaussian_splatting.data.colmap import (
+    ColmapCameraRecord,
+    ColmapImageRecord,
+    camera_params_to_dict,
+)
 from gaussian_splatting.utils.geometry import quaternion_to_rotation_matrix
 
 SUPPORTED_PINHOLE_MODELS = frozenset({"PINHOLE", "SIMPLE_PINHOLE"})
@@ -33,7 +37,11 @@ class Camera:
     translation: np.ndarray
 
     @classmethod
-    def from_colmap(cls, camera: dict, image: dict) -> "Camera":
+    def from_colmap(
+        cls,
+        camera: ColmapCameraRecord,
+        image: ColmapImageRecord,
+    ) -> "Camera":
         """Create a camera from COLMAP camera and registered-image records.
 
         Args:

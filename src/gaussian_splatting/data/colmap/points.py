@@ -3,9 +3,10 @@ from pathlib import Path
 import numpy as np
 
 from gaussian_splatting.data.colmap._binary import read_next_bytes
+from gaussian_splatting.data.colmap.types import ColmapPoint3DRecord
 
 
-def read_points3D_binary(path: str | Path) -> dict:
+def read_points3D_binary(path: str | Path) -> dict[int, ColmapPoint3DRecord]:
     """Read 3D points from a COLMAP binary model file.
 
     Args:
