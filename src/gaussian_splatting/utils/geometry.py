@@ -46,3 +46,209 @@ def quaternion_to_rotation_matrix(qvec: torch.Tensor) -> torch.Tensor:
         dim=-1,
     )
     return entries.reshape(qvec.shape[:-1] + (3, 3))
+
+
+def camera_projection_jacobian(
+    points: torch.Tensor,
+    focal_length: torch.Tensor,
+) -> torch.Tensor:
+    """Return the Jacobian of pixel coordinates with respect to camera points.
+
+    This linearizes pinhole projection around a camera-space point ``P0`` as
+    ``pixel(P) ≈ pixel(P0) + J(P0) @ (P - P0)``.
+
+    Args:
+        points: Camera-space Cartesian coordinates ``(x, y, z)`` with shape
+            ``(N, 3)``.
+        focal_length: Focal lengths ``(fx, fy)`` in pixels, with shape ``(2,)``.
+
+    Returns:
+        Projection Jacobians with shape ``(N, 2, 3)``. The last two dimensions
+        contain the derivatives of ``(u, v)`` with respect to ``(x, y, z)``.
+
+    Raises:
+        ValueError: If ``points`` does not have shape ``(N, 3)`` or
+            ``focal_length`` does not have shape ``(2,)``.
+    """
+    if points.ndim != 2 or points.shape[1] != 3:
+        raise ValueError(
+            f"Expected points shape (N, 3), received {tuple(points.shape)}"
+        )
+    if focal_length.shape != (2,):
+        raise ValueError(
+            "Expected focal_length shape (2,), received "
+            f"{tuple(focal_length.shape)}"
+        )
+
+    fx, fy = focal_length.unbind(dim=-1)
+
+    # Split camera-space coordinates into one value per point.
+    x, y, z = points.unbind(dim=-1)
+
+    inv_z = 1.0 / z
+    inv_z2 = inv_z.square()
+
+    zeros = torch.zeros_like(z)
+
+    # du/d(x, y, z) = (fx/z, 0, -fx*x/z^2)
+    row_u = torch.stack(
+        (
+            inv_z * fx,
+            zeros,
+            -x * fx * inv_z2,
+        ),
+        dim=-1,
+    )
+
+    # dv/d(x, y, z) = (0, fy/z, -fy*y/z^2)
+    row_v = torch.stack(
+        (
+            zeros,
+            fy * inv_z,
+            -fy * y * inv_z2,
+        ),
+        dim=-1,
+    )
+
+    # Stack the u and v derivative rows into one 2x3 Jacobian per point.
+    return torch.stack((row_u, row_v), dim=-2)
+
+
+def transform_world_points_to_camera(
+    points: torch.Tensor,
+    rotation: torch.Tensor,
+    translation: torch.Tensor,
+) -> torch.Tensor:
+    """Express world-space points in a camera's coordinate frame.
+
+    Applies the world-to-camera rigid transform ``p_camera = R p_world + t``.
+    With points stored as rows, this is evaluated as ``points @ R.T + t``.
+    No perspective projection is performed.
+
+    Args:
+        points: World-space Cartesian coordinates with shape ``(N, 3)``.
+        rotation: Rotation from world axes to camera axes, with shape
+            ``(3, 3)``.
+        translation: Camera-space translation applied after rotation, with
+            shape ``(3,)``.
+
+    Returns:
+        Cartesian coordinates in camera space with shape ``(N, 3)``. The
+        third component is each point's signed depth along the camera's
+        viewing axis.
+
+    Raises:
+        ValueError: If an input has an unexpected shape, or if ``points`` and
+            ``rotation`` have different devices or dtypes.
+    """
+    if points.ndim != 2 or points.shape[1] != 3:
+        raise ValueError(
+            f"Expected points shape (N, 3), received {tuple(points.shape)}"
+        )
+    if rotation.shape != (3, 3):
+        raise ValueError(
+            f"Expected rotation shape (3, 3), received {tuple(rotation.shape)}"
+        )
+    if translation.shape != (3,):
+        raise ValueError(
+            "Expected translation shape (3,), received "
+            f"{tuple(translation.shape)}"
+        )
+    if points.device != rotation.device:
+        raise ValueError(
+            "Points and camera must be on the same device; "
+            f"received {points.device} and {rotation.device}"
+        )
+    if points.dtype != rotation.dtype:
+        raise ValueError(
+            "Points and camera must have the same dtype; "
+            f"received {points.dtype} and {rotation.dtype}"
+        )
+
+    return points @ rotation.mT + translation
+
+
+def project_camera_points_to_pixels(
+    points: torch.Tensor,
+    focal_length: torch.Tensor,
+    principal_point: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Project camera-space points onto the image plane.
+
+    Uses the pinhole equations ``u = fx * x / z + cx`` and
+    ``v = fy * y / z + cy``. Lens distortion and image-bound clipping are not
+    applied.
+
+    Args:
+        points: Camera-space Cartesian coordinates ``(x, y, z)`` with shape
+            ``(N, 3)``.
+        focal_length: Focal lengths ``(fx, fy)`` in pixels, with shape ``(2,)``.
+        principal_point: Principal point ``(cx, cy)`` in pixels, with shape
+            ``(2,)``.
+
+    Returns:
+        A tuple of pixel coordinates ``(u, v)`` with shape ``(N, 2)`` and
+        signed camera-space depths ``z`` with shape ``(N,)``. Points behind
+        the camera have negative depth; points at zero depth produce non-finite
+        pixel coordinates.
+
+    Raises:
+        ValueError: If ``points`` does not have shape ``(N, 3)``, or if an
+            intrinsic parameter does not have shape ``(2,)``.
+    """
+    if points.ndim != 2 or points.shape[1] != 3:
+        raise ValueError(
+            f"Expected points shape (N, 3), received {tuple(points.shape)}"
+        )
+    if focal_length.shape != (2,):
+        raise ValueError(
+            "Expected focal_length shape (2,), received "
+            f"{tuple(focal_length.shape)}"
+        )
+    if principal_point.shape != (2,):
+        raise ValueError(
+            "Expected principal_point shape (2,), received "
+            f"{tuple(principal_point.shape)}"
+        )
+
+    depths = points[:, 2]
+    normalized = points[:, :2] / depths[:, None]
+    pixels = normalized * focal_length + principal_point
+    return pixels, depths
+
+
+def project_world_points_to_pixels(
+    points: torch.Tensor,
+    rotation: torch.Tensor,
+    translation: torch.Tensor,
+    focal_length: torch.Tensor,
+    principal_point: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Project world-space 3D points into image pixels with a pinhole camera.
+
+    Args:
+        points: World-space points with shape ``(N, 3)``.
+        rotation: World-to-camera rotation matrix with shape ``(3, 3)``.
+        translation: World-to-camera translation with shape ``(3,)``.
+        focal_length: Horizontal and vertical focal lengths with shape ``(2,)``.
+        principal_point: Principal-point coordinates with shape ``(2,)``.
+
+    Returns:
+        A tuple containing pixel coordinates with shape ``(N, 2)`` and
+        camera-space depths with shape ``(N,)``. Points behind the camera have
+        non-positive depth. Distortion is not applied.
+
+    Raises:
+        ValueError: If any input has an unexpected shape, or if ``points`` and
+            ``rotation`` have different devices or dtypes.
+    """
+    camera_points = transform_world_points_to_camera(
+        points,
+        rotation,
+        translation,
+    )
+    return project_camera_points_to_pixels(
+        camera_points,
+        focal_length,
+        principal_point,
+    )
