@@ -33,6 +33,21 @@ def test_intrinsic_matrix_contains_camera_parameters() -> None:
     torch.testing.assert_close(camera.intrinsic_matrix, expected)
 
 
+def test_camera_exposes_intrinsic_parameter_tensors() -> None:
+    camera = make_camera().to(dtype=torch.float64)
+
+    torch.testing.assert_close(
+        camera.focal_length,
+        torch.tensor([100.0, 200.0], dtype=torch.float64),
+    )
+    torch.testing.assert_close(
+        camera.principal_point,
+        torch.tensor([10.0, 20.0], dtype=torch.float64),
+    )
+    assert camera.focal_length.device == camera.rotation.device
+    assert camera.principal_point.device == camera.rotation.device
+
+
 def test_project_known_world_points_to_pixels_and_depths() -> None:
     camera = make_camera(translation=torch.tensor([1.0, -2.0, 3.0]))
     points = torch.tensor(

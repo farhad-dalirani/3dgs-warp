@@ -95,6 +95,16 @@ class Camera:
         )
 
     @property
+    def focal_length(self) -> torch.Tensor:
+        """Return focal lengths ``(fx, fy)`` in pixels."""
+        return self.rotation.new_tensor([self.fx, self.fy])
+
+    @property
+    def principal_point(self) -> torch.Tensor:
+        """Return principal-point coordinates ``(cx, cy)`` in pixels."""
+        return self.rotation.new_tensor([self.cx, self.cy])
+
+    @property
     def world_to_camera(self) -> torch.Tensor:
         """Return the 4x4 homogeneous world-to-camera transform."""
         transform = torch.eye(
@@ -168,12 +178,10 @@ class Camera:
         Raises:
             ValueError: If ``points`` does not have shape ``(N, 3)``.
         """
-        focal_length = points.new_tensor([self.fx, self.fy])
-        principal_point = points.new_tensor([self.cx, self.cy])
         return project_camera_points_to_pixels(
             points,
-            focal_length,
-            principal_point,
+            self.focal_length,
+            self.principal_point,
         )
 
     def project_world_points_to_pixels(
@@ -194,14 +202,12 @@ class Camera:
         Raises:
             ValueError: If ``points`` does not have shape ``(N, 3)``.
         """
-        focal_length = points.new_tensor([self.fx, self.fy])
-        principal_point = points.new_tensor([self.cx, self.cy])
         return project_world_points_to_pixels(
             points,
             self.rotation,
             self.translation,
-            focal_length,
-            principal_point,
+            self.focal_length,
+            self.principal_point,
         )
 
     def to(
