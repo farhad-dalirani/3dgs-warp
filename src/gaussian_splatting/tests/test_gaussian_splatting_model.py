@@ -128,6 +128,32 @@ def test_parameter_shape_validation_detects_misaligned_parameter() -> None:
         model.validate_parameter_shapes()
 
 
+def test_state_summary_describes_model_parameters() -> None:
+    model = GaussianSplattingModel(
+        (
+            torch.tensor([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+            torch.full((2, 3), 0.5),
+        ),
+        initial_opacity=0.25,
+    )
+
+    summary = model.state_summary()
+
+    assert summary["num_gaussians"] == 2
+    assert summary["device"] == "cpu"
+    assert summary["dtype"] == "float32"
+    assert summary["trainable_parameter_count"] == 28
+    assert summary["parameter_shapes"] == {
+        "means": (2, 3),
+        "colors": (2, 3),
+        "quaternions": (2, 4),
+        "opacity_logits": (2, 1),
+        "log_scales": (2, 3),
+    }
+    assert summary["scale_range"] == pytest.approx((1.0, 1.0))
+    assert summary["opacity_range"] == pytest.approx((0.25, 0.25))
+
+
 @pytest.mark.parametrize("initial_opacity", [0.0, 1.0, -0.1, 1.1])
 def test_model_config_rejects_invalid_initial_opacity(
     initial_opacity: float,

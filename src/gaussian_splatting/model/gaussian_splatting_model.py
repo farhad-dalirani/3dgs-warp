@@ -123,6 +123,37 @@ class GaussianSplattingModel(nn.Module):
             qvec=self.quaternions,
         )
 
+    @torch.no_grad()
+    def state_summary(self) -> dict[str, object]:
+        """Return a compact snapshot of the model's current parameter state.
+
+        The summary is intended for diagnostics and logging. Scalar values are
+        copied to Python objects, so calling this method may synchronize a CUDA
+        device.
+        """
+        parameter_shapes = {
+            name: tuple(parameter.shape) for name, parameter in self.named_parameters()
+        }
+        return {
+            "num_gaussians": self.num_gaussians,
+            "device": str(self.device),
+            "dtype": str(self.dtype).removeprefix("torch."),
+            "trainable_parameter_count": sum(
+                parameter.numel()
+                for parameter in self.parameters()
+                if parameter.requires_grad
+            ),
+            "parameter_shapes": parameter_shapes,
+            "scale_range": (
+                self.scales.min().item(),
+                self.scales.max().item(),
+            ),
+            "opacity_range": (
+                self.opacities.min().item(),
+                self.opacities.max().item(),
+            ),
+        }
+
     def validate_parameter_shapes(self) -> None:
         """Validate that all trainable per-Gaussian parameters are aligned.
 
