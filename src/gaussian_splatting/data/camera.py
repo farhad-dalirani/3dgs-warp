@@ -183,7 +183,8 @@ class Camera:
         """Project world-space 3D points into image pixels.
 
         Args:
-            points: Tensor of shape ``(N, 3)`` containing world-space points ``(x, y, z)``.
+            points: Tensor of shape ``(N, 3)`` containing world-space points 
+                ``(x, y, z)``.
 
         Returns:
             A tuple containing pixel coordinates with shape ``(N, 2)`` and

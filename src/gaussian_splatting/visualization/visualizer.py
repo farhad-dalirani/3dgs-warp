@@ -61,9 +61,11 @@ class Visualizer:
 
     def log_colmap_sparse_points(self, xyz: np.ndarray, rgb: np.ndarray) -> None:
 
-        assert (
-            xyz.shape == rgb.shape
-        ), "Input pointcloud and its corresponding color should have same shape."
+        if xyz.shape != rgb.shape:
+            raise ValueError(
+                "Sparse point positions and colors must have the same shape; "
+                f"received xyz shape {xyz.shape} and rgb shape {rgb.shape}"
+            )
 
         if self.max_colmap_points is not None and len(xyz) > self.max_colmap_points:
             idx = np.random.choice(
