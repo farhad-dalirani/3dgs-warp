@@ -111,6 +111,23 @@ def test_covariances_have_expected_shape_and_are_differentiable() -> None:
     assert model.quaternions.grad is not None
 
 
+def test_parameter_shape_validation_accepts_aligned_model() -> None:
+    model = GaussianSplattingModel((torch.ones((2, 3)), torch.full((2, 3), 0.5)))
+
+    model.validate_parameter_shapes()
+
+
+def test_parameter_shape_validation_detects_misaligned_parameter() -> None:
+    model = GaussianSplattingModel((torch.ones((2, 3)), torch.full((2, 3), 0.5)))
+    model.quaternions = torch.nn.Parameter(torch.ones((1, 4)))
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"quaternions has shape \(1, 4\); expected \(2, 4\)",
+    ):
+        model.validate_parameter_shapes()
+
+
 @pytest.mark.parametrize("initial_opacity", [0.0, 1.0, -0.1, 1.1])
 def test_model_config_rejects_invalid_initial_opacity(
     initial_opacity: float,

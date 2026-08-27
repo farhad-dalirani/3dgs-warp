@@ -34,6 +34,8 @@ class GaussianSplattingModel(nn.Module):
         )
         self.log_scales = self._initialize_log_scales(xyz=xyz)
 
+        self.validate_parameter_shapes()
+
     def _initialize_means(self, xyz: torch.Tensor) -> nn.Parameter:
         """Create the trainable Gaussian means from initial XYZ positions."""
         return nn.Parameter(xyz.detach().clone())
@@ -120,6 +122,27 @@ class GaussianSplattingModel(nn.Module):
             log_scales=self.log_scales,
             qvec=self.quaternions,
         )
+
+    def validate_parameter_shapes(self) -> None:
+        """Validate that all trainable per-Gaussian parameters are aligned.
+
+        Raises:
+            RuntimeError: If any parameter does not have its expected shape
+                for the current number of Gaussians.
+        """
+        expected_shapes = {
+            "means": (self.num_gaussians, 3),
+            "colors": (self.num_gaussians, 3),
+            "quaternions": (self.num_gaussians, 4),
+            "opacity_logits": (self.num_gaussians, 1),
+            "log_scales": (self.num_gaussians, 3),
+        }
+        for name, expected_shape in expected_shapes.items():
+            actual_shape = tuple(getattr(self, name).shape)
+            if actual_shape != expected_shape:
+                raise RuntimeError(
+                    f"{name} has shape {actual_shape}; expected {expected_shape}"
+                )
 
     @staticmethod
     def _validate_initial_pointcloud(
