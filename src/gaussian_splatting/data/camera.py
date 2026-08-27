@@ -7,7 +7,12 @@ from gaussian_splatting.data.colmap import (
     ColmapImageRecord,
     camera_params_to_dict,
 )
-from gaussian_splatting.utils.geometry import quaternion_to_rotation_matrix
+from gaussian_splatting.utils.geometry import (
+    project_camera_points_to_pixels,
+    project_world_points_to_pixels,
+    quaternion_to_rotation_matrix,
+    transform_world_points_to_camera,
+)
 
 SUPPORTED_PINHOLE_MODELS = frozenset({"PINHOLE", "SIMPLE_PINHOLE"})
 
@@ -123,11 +128,62 @@ class Camera:
         """Return the 3x4 world-to-image projection matrix ``K [R | t]``."""
         return self.intrinsic_matrix @ self.world_to_camera[:3]
 
-    def project(self, points: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def transform_world_points_to_camera(self, points: torch.Tensor) -> torch.Tensor:
+        """Express world-space points in this camera's coordinate frame.
+
+        Args:
+            points: World-space Cartesian coordinates with shape ``(N, 3)``.
+
+        Returns:
+            Camera-space coordinates with shape ``(N, 3)``. Their third
+            component is signed camera-space depth.
+
+        Raises:
+            ValueError: If ``points`` does not have shape ``(N, 3)`` or does
+                not share the camera's device and dtype.
+        """
+        return transform_world_points_to_camera(
+            points,
+            self.rotation,
+            self.translation,
+        )
+
+    def project_camera_points_to_pixels(
+        self,
+        points: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Project camera-space points into pixels using this camera's intrinsics.
+
+        Lens distortion and image-bound clipping are not applied.
+
+        Args:
+            points: Camera-space coordinates ``(x, y, z)`` with shape
+                ``(N, 3)``.
+
+        Returns:
+            A tuple of pixel coordinates ``(u, v)`` with shape ``(N, 2)`` and
+            signed depths ``z`` with shape ``(N,)``. Points at zero depth
+            produce non-finite pixel coordinates.
+
+        Raises:
+            ValueError: If ``points`` does not have shape ``(N, 3)``.
+        """
+        focal_length = points.new_tensor([self.fx, self.fy])
+        principal_point = points.new_tensor([self.cx, self.cy])
+        return project_camera_points_to_pixels(
+            points,
+            focal_length,
+            principal_point,
+        )
+
+    def project_world_points_to_pixels(
+        self,
+        points: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """Project world-space 3D points into image pixels.
 
         Args:
-            points: Tensor of shape ``(N, 3)`` containing world-space points.
+            points: Tensor of shape ``(N, 3)`` containing world-space points ``(x, y, z)``.
 
         Returns:
             A tuple containing pixel coordinates with shape ``(N, 2)`` and
@@ -137,26 +193,15 @@ class Camera:
         Raises:
             ValueError: If ``points`` does not have shape ``(N, 3)``.
         """
-        if points.ndim != 2 or points.shape[1] != 3:
-            raise ValueError(f"Expected points shape (N, 3), received {points.shape}")
-        if points.device != self.rotation.device:
-            raise ValueError(
-                "Points and camera must be on the same device; "
-                f"received {points.device} and {self.rotation.device}"
-            )
-        if points.dtype != self.rotation.dtype:
-            raise ValueError(
-                "Points and camera must have the same dtype; "
-                f"received {points.dtype} and {self.rotation.dtype}"
-            )
-
-        camera_points = points @ self.rotation.mT + self.translation
-        depths = camera_points[:, 2]
-        normalized = camera_points[:, :2] / depths[:, None]
         focal_length = points.new_tensor([self.fx, self.fy])
         principal_point = points.new_tensor([self.cx, self.cy])
-        pixels = normalized * focal_length + principal_point
-        return pixels, depths
+        return project_world_points_to_pixels(
+            points,
+            self.rotation,
+            self.translation,
+            focal_length,
+            principal_point,
+        )
 
     def to(
         self,
