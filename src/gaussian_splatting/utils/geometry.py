@@ -76,8 +76,7 @@ def camera_projection_jacobian(
         )
     if focal_length.shape != (2,):
         raise ValueError(
-            "Expected focal_length shape (2,), received "
-            f"{tuple(focal_length.shape)}"
+            "Expected focal_length shape (2,), received " f"{tuple(focal_length.shape)}"
         )
 
     fx, fy = focal_length.unbind(dim=-1)
@@ -151,8 +150,7 @@ def transform_world_points_to_camera(
         )
     if translation.shape != (3,):
         raise ValueError(
-            "Expected translation shape (3,), received "
-            f"{tuple(translation.shape)}"
+            "Expected translation shape (3,), received " f"{tuple(translation.shape)}"
         )
     if points.device != rotation.device:
         raise ValueError(
@@ -202,8 +200,7 @@ def project_camera_points_to_pixels(
         )
     if focal_length.shape != (2,):
         raise ValueError(
-            "Expected focal_length shape (2,), received "
-            f"{tuple(focal_length.shape)}"
+            "Expected focal_length shape (2,), received " f"{tuple(focal_length.shape)}"
         )
     if principal_point.shape != (2,):
         raise ValueError(
