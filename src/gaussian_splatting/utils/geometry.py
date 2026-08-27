@@ -48,7 +48,7 @@ def quaternion_to_rotation_matrix(qvec: torch.Tensor) -> torch.Tensor:
     return entries.reshape(qvec.shape[:-1] + (3, 3))
 
 
-def camera_projection_jacobian(
+def compute_camera_to_pixel_jacobian(
     points: torch.Tensor,
     focal_length: torch.Tensor,
 ) -> torch.Tensor:

@@ -3,7 +3,7 @@ import torch
 
 from gaussian_splatting.data import Camera
 from gaussian_splatting.utils.geometry import (
-    camera_projection_jacobian,
+    compute_camera_to_pixel_jacobian,
     project_camera_points_to_pixels,
     transform_world_points_to_camera,
 )
@@ -115,7 +115,7 @@ def test_camera_projection_jacobian_has_expected_shape_and_values() -> None:
     points = torch.tensor([[2.0, 3.0, 4.0], [-1.0, 2.0, 5.0]])
     focal_length = torch.tensor([100.0, 200.0])
 
-    jacobian = camera_projection_jacobian(points, focal_length)
+    jacobian = compute_camera_to_pixel_jacobian(points, focal_length)
 
     expected = torch.tensor(
         [
@@ -141,7 +141,7 @@ def test_camera_projection_jacobian_matches_autograd() -> None:
         return pixels.squeeze(0)
 
     autograd_jacobian = torch.autograd.functional.jacobian(project, point)
-    analytic_jacobian = camera_projection_jacobian(
+    analytic_jacobian = compute_camera_to_pixel_jacobian(
         point.unsqueeze(0),
         focal_length,
     ).squeeze(0)
@@ -162,7 +162,7 @@ def test_camera_projection_jacobian_rejects_invalid_shapes(
     message: str,
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        camera_projection_jacobian(points, focal_length)
+        compute_camera_to_pixel_jacobian(points, focal_length)
 
 
 @pytest.mark.parametrize(
