@@ -24,7 +24,7 @@ dependencies = [
     "torchmetrics[image]",
     "faiss-gpu",
     "matplotlib",
-    "rerun-sdk"
+    "rerun-sdk==0.36.3"
 ]
 
 

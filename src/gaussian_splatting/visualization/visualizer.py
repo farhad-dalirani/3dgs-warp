@@ -4,10 +4,12 @@ from uuid import uuid4
 
 import numpy as np
 import rerun as rr
+import torch
 from PIL import Image
 
 from gaussian_splatting.config import VisualizerConfig
 from gaussian_splatting.data import ColmapDataset, read_image
+from gaussian_splatting.model import GaussianSplattingModel
 
 
 class Visualizer:
@@ -59,9 +61,9 @@ class Visualizer:
 
     def log_colmap_sparse_points(self, xyz: np.ndarray, rgb: np.ndarray) -> None:
 
-        assert (
-            xyz.shape == rgb.shape
-        ), "Input pointcloud and its corresponding color should have same shape."
+        assert xyz.shape == rgb.shape, (
+            "Input pointcloud and its corresponding color should have same shape."
+        )
 
         if self.max_colmap_points is not None and len(xyz) > self.max_colmap_points:
             idx = np.random.choice(
@@ -82,21 +84,91 @@ class Visualizer:
                 colors=rgb_vis,
                 radii=self.colmap_point_radius,
             ),
+            static=True,
         )
 
-    def log_dataset(self, dataset: ColmapDataset) -> None:
+    def log_dataset(
+        self,
+        dataset: ColmapDataset,
+        include_sparse_points: bool = True,
+    ) -> None:
         """Log a COLMAP dataset's sparse points, cameras, and source images.
 
         Args:
             dataset: Dataset providing reconstructed points and processed
                 PyTorch camera objects.
+            include_sparse_points: Whether to log the sparse COLMAP point
+                cloud. Disable this when visualizing Gaussians in its place.
         """
-        if dataset.points3D:
+        if include_sparse_points and dataset.points3D:
             xyz = np.stack([point["xyz"] for point in dataset.points3D.values()])
             rgb = np.stack([point["rgb"] for point in dataset.points3D.values()])
             self.log_colmap_sparse_points(xyz=xyz, rgb=rgb)
 
         self._log_dataset_cameras(dataset)
+
+    @torch.no_grad()
+    def log_gaussian_model(
+        self,
+        model: GaussianSplattingModel,
+        step: int,
+        entity_path: str = "world/gaussians",
+    ) -> None:
+        """Log the current Gaussian ellipsoids on Rerun's training timeline.
+
+        Gaussian means, axis scales, rotations, colors, and opacities are
+        detached and copied to CPU before logging. Model quaternions use
+        ``(w, x, y, z)`` order and are converted to Rerun's ``(x, y, z, w)``
+        convention.
+
+        Note:
+            Rerun's support for visualizing Gaussian splats is evolving and
+            may change between SDK releases. This implementation targets the
+            Rerun version pinned by this project and may need revision when
+            that dependency is upgraded.
+
+        Args:
+            model: Gaussian model whose current state should be visualized.
+            step: Training iteration associated with this model state.
+            entity_path: Rerun entity path used for the ellipsoids.
+        """
+        if step < 0:
+            raise ValueError("Visualization step must be non-negative")
+
+        model.validate_parameter_shapes()
+        quaternions = model.quaternions.detach()
+        quaternion_norms = torch.linalg.vector_norm(
+            quaternions,
+            dim=-1,
+            keepdim=True,
+        )
+        identity = torch.zeros_like(quaternions)
+        identity[:, 0] = 1.0
+        quaternions = torch.where(
+            quaternion_norms > torch.finfo(quaternions.dtype).eps,
+            quaternions
+            / quaternion_norms.clamp_min(torch.finfo(quaternions.dtype).eps),
+            identity,
+        )
+        quaternions_xyzw = quaternions[:, [1, 2, 3, 0]].cpu().numpy()
+
+        rgb = model.colors.detach().clamp(0.0, 1.0).mul(255).round().to(torch.uint8)
+        alpha = (
+            model.opacities.detach().clamp(0.0, 1.0).mul(255).round().to(torch.uint8)
+        )
+        rgba = torch.cat((rgb, alpha), dim=-1).cpu().numpy()
+
+        rr.set_time("training_step", sequence=step)
+        rr.log(
+            entity_path,
+            rr.Ellipsoids3D(
+                centers=model.means.detach().cpu().numpy(),
+                half_sizes=model.scales.detach().cpu().numpy(),
+                quaternions=quaternions_xyzw,
+                colors=rgba,
+                fill_mode=rr.components.FillMode.Solid,
+            ),
+        )
 
     def _log_dataset_cameras(
         self,
@@ -163,6 +235,7 @@ class Visualizer:
                     mat3x3=camera_view.rotation,
                     relation=rr.TransformRelation.ChildFromParent,
                 ),
+                static=True,
             )
             rr.log(
                 entity_path,
@@ -175,6 +248,7 @@ class Visualizer:
                     image_plane_distance=self.camera_image_plane_distance,
                     line_width=self.camera_line_width,
                 ),
+                static=True,
             )
 
             if image_data is not None:
@@ -183,6 +257,7 @@ class Visualizer:
                     rr.Image(image_data, opacity=self.image_opacity).compress(
                         jpeg_quality=85
                     ),
+                    static=True,
                 )
 
 
