@@ -111,6 +111,51 @@ def test_covariances_have_expected_shape_and_are_differentiable() -> None:
     assert model.quaternions.grad is not None
 
 
+def test_evaluate_colors_returns_direct_rgb_with_gradient_connection() -> None:
+    colors = torch.tensor([[1.0, 0.5, 0.0], [0.0, 0.25, 1.0]])
+    model = GaussianSplattingModel((torch.ones((2, 3)), colors))
+
+    evaluated_colors = model.evaluate_colors(torch.randn((2, 3)))
+    evaluated_colors.sum().backward()
+
+    assert evaluated_colors is model.colors
+    torch.testing.assert_close(evaluated_colors, colors)
+    torch.testing.assert_close(model.colors.grad, torch.ones_like(colors))
+
+
+def test_appearance_parameters_exposes_named_rgb_parameter() -> None:
+    model = GaussianSplattingModel((torch.ones((2, 3)), torch.full((2, 3), 0.5)))
+
+    appearance_parameters = model.appearance_parameters
+
+    assert set(appearance_parameters) == {"colors"}
+    assert appearance_parameters["colors"] is model.colors
+
+
+@pytest.mark.parametrize(
+    ("view_directions_w", "error", "message"),
+    [
+        (torch.ones(3), ValueError, "view_directions_w shape"),
+        (torch.ones((2, 3), dtype=torch.float64), ValueError, "same device and dtype"),
+        (torch.ones((2, 3), dtype=torch.int64), TypeError, "floating-point dtype"),
+        (
+            torch.tensor([[float("nan"), 0.0, 0.0], [0.0, 0.0, 1.0]]),
+            ValueError,
+            "finite values",
+        ),
+    ],
+)
+def test_evaluate_colors_rejects_invalid_view_directions(
+    view_directions_w: torch.Tensor,
+    error: type[Exception],
+    message: str,
+) -> None:
+    model = GaussianSplattingModel((torch.ones((2, 3)), torch.full((2, 3), 0.5)))
+
+    with pytest.raises(error, match=message):
+        model.evaluate_colors(view_directions_w)
+
+
 def test_parameter_shape_validation_accepts_aligned_model() -> None:
     model = GaussianSplattingModel((torch.ones((2, 3)), torch.full((2, 3), 0.5)))
 

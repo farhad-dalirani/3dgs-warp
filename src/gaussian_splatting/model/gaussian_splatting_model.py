@@ -123,6 +123,60 @@ class GaussianSplattingModel(nn.Module):
             qvec=self.quaternions,
         )
 
+    @property
+    def appearance_parameters(self) -> dict[str, nn.Parameter]:
+        """Return trainable appearance tensors keyed by their semantic name.
+
+        Optimizer and density-control code can use this collection without
+        depending on the current appearance representation. The RGB model has
+        one ``colors`` parameter; a future spherical-harmonics model can expose
+        separate DC and higher-order coefficient parameters instead.
+        """
+        return {"colors": self.colors}
+
+    def evaluate_colors(self, view_directions_w: torch.Tensor) -> torch.Tensor:
+        """Evaluate one RGB color per Gaussian for the requested view.
+
+        The current RGB representation is view-independent, so validated view
+        directions do not affect the returned colors. Keeping them in the
+        interface allows spherical harmonics to replace direct RGB without
+        changing renderer or training call sites.
+
+        Args:
+            view_directions_w: World-space viewing directions with shape
+                ``(N, 3)``, one per Gaussian. Directions need not be normalized;
+                a future directional appearance model is responsible for any
+                normalization it requires.
+
+        Returns:
+            The trainable direct RGB parameter with shape ``(N, 3)``. No copy
+            is made, so gradients propagate to ``colors``.
+
+        Raises:
+            TypeError: If ``view_directions_w`` is not floating point.
+            ValueError: If its shape, device, or dtype does not match the
+                Gaussian means, or if it contains a non-finite value.
+        """
+        if not torch.is_floating_point(view_directions_w):
+            raise TypeError("View directions must have a floating-point dtype")
+        if view_directions_w.shape != self.means.shape:
+            raise ValueError(
+                "Expected view_directions_w shape "
+                f"{tuple(self.means.shape)}, received {tuple(view_directions_w.shape)}"
+            )
+        if (
+            view_directions_w.device != self.device
+            or view_directions_w.dtype != self.dtype
+        ):
+            raise ValueError(
+                "View directions and model parameters must use the same device "
+                "and dtype"
+            )
+        if not torch.isfinite(view_directions_w).all():
+            raise ValueError("View directions must contain only finite values")
+
+        return self.colors
+
     @torch.no_grad()
     def state_summary(self) -> dict[str, object]:
         """Return a compact snapshot of the model's current parameter state.
