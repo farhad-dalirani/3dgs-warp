@@ -134,6 +134,19 @@ class GaussianSplattingModel(nn.Module):
         """
         return {"colors": self.colors}
 
+    def evaluate_base_colors(self) -> torch.Tensor:
+        """Return direction-independent RGB for inspection and diagnostics.
+
+        Direct RGB is entirely direction-independent. A future spherical-
+        harmonics representation will implement this interface using only its
+        degree-zero coefficient, deliberately excluding directional terms.
+
+        Returns:
+            Base RGB colors with shape ``(N, 3)``. No copy is made, so callers
+            may retain gradients when this method is used outside diagnostics.
+        """
+        return self.colors
+
     def evaluate_colors(self, view_directions_w: torch.Tensor) -> torch.Tensor:
         """Evaluate one RGB color per Gaussian for the requested view.
 

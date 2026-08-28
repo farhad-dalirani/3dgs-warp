@@ -154,7 +154,14 @@ class Visualizer:
         )
         quaternions_xyzw = quaternions[:, [1, 2, 3, 0]].cpu().numpy()
 
-        rgb = model.colors.detach().clamp(0.0, 1.0).mul(255).round().to(torch.uint8)
+        rgb = (
+            model.evaluate_base_colors()
+            .detach()
+            .clamp(0.0, 1.0)
+            .mul(255)
+            .round()
+            .to(torch.uint8)
+        )
         alpha = (
             model.opacities.detach().clamp(0.0, 1.0).mul(255).round().to(torch.uint8)
         )

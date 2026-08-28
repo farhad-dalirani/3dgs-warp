@@ -123,6 +123,16 @@ def test_evaluate_colors_returns_direct_rgb_with_gradient_connection() -> None:
     torch.testing.assert_close(model.colors.grad, torch.ones_like(colors))
 
 
+def test_evaluate_base_colors_returns_direction_independent_rgb() -> None:
+    colors = torch.tensor([[1.0, 0.5, 0.0], [0.0, 0.25, 1.0]])
+    model = GaussianSplattingModel((torch.ones((2, 3)), colors))
+
+    base_colors = model.evaluate_base_colors()
+
+    assert base_colors is model.colors
+    torch.testing.assert_close(base_colors, colors)
+
+
 def test_appearance_parameters_exposes_named_rgb_parameter() -> None:
     model = GaussianSplattingModel((torch.ones((2, 3)), torch.full((2, 3), 0.5)))
 

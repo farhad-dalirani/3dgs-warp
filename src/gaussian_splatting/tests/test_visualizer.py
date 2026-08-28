@@ -33,8 +33,11 @@ def test_logs_initialized_gaussian_model(monkeypatch: pytest.MonkeyPatch) -> Non
         set_time,
     )
 
+    model = _initial_model()
+    evaluate_base_colors = Mock(wraps=model.evaluate_base_colors)
+    monkeypatch.setattr(model, "evaluate_base_colors", evaluate_base_colors)
     visualizer = object.__new__(Visualizer)
-    visualizer.log_gaussian_model(_initial_model(), step=12)
+    visualizer.log_gaussian_model(model, step=12)
 
     set_time.assert_called_once_with("training_step", sequence=12)
     log.assert_called_once_with("world/gaussians", ellipsoids)
@@ -52,6 +55,7 @@ def test_logs_initialized_gaussian_model(monkeypatch: pytest.MonkeyPatch) -> Non
         arguments["colors"],
         [[255, 128, 0, 64], [0, 64, 255, 64]],
     )
+    evaluate_base_colors.assert_called_once_with()
 
 
 def test_rejects_negative_gaussian_visualization_step() -> None:
