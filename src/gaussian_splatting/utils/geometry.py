@@ -49,7 +49,7 @@ def quaternion_to_rotation_matrix(qvec: torch.Tensor) -> torch.Tensor:
 
 
 def compute_camera_to_pixel_jacobian(
-    points: torch.Tensor,
+    points_c: torch.Tensor,
     focal_length: torch.Tensor,
 ) -> torch.Tensor:
     """Return the Jacobian of pixel coordinates with respect to camera points.
@@ -58,7 +58,7 @@ def compute_camera_to_pixel_jacobian(
     ``pixel(P) ≈ pixel(P0) + J(P0) @ (P - P0)``.
 
     Args:
-        points: Camera-space Cartesian coordinates ``(x, y, z)`` with shape
+        points_c: Camera-space Cartesian coordinates ``(x, y, z)`` with shape
             ``(N, 3)``.
         focal_length: Focal lengths ``(fx, fy)`` in pixels, with shape ``(2,)``.
 
@@ -67,12 +67,12 @@ def compute_camera_to_pixel_jacobian(
         contain the derivatives of ``(u, v)`` with respect to ``(x, y, z)``.
 
     Raises:
-        ValueError: If ``points`` does not have shape ``(N, 3)`` or
+        ValueError: If ``points_c`` does not have shape ``(N, 3)`` or
             ``focal_length`` does not have shape ``(2,)``.
     """
-    if points.ndim != 2 or points.shape[1] != 3:
+    if points_c.ndim != 2 or points_c.shape[1] != 3:
         raise ValueError(
-            f"Expected points shape (N, 3), received {tuple(points.shape)}"
+            f"Expected points_c shape (N, 3), received {tuple(points_c.shape)}"
         )
     if focal_length.shape != (2,):
         raise ValueError(
@@ -82,7 +82,7 @@ def compute_camera_to_pixel_jacobian(
     fx, fy = focal_length.unbind(dim=-1)
 
     # Split camera-space coordinates into one value per point.
-    x, y, z = points.unbind(dim=-1)
+    x, y, z = points_c.unbind(dim=-1)
 
     inv_z = 1.0 / z
     inv_z2 = inv_z.square()
@@ -114,7 +114,7 @@ def compute_camera_to_pixel_jacobian(
 
 
 def transform_world_points_to_camera(
-    points: torch.Tensor,
+    points_w: torch.Tensor,
     rotation: torch.Tensor,
     translation: torch.Tensor,
 ) -> torch.Tensor:
@@ -125,7 +125,7 @@ def transform_world_points_to_camera(
     No perspective projection is performed.
 
     Args:
-        points: World-space Cartesian coordinates with shape ``(N, 3)``.
+        points_w: World-space Cartesian coordinates with shape ``(N, 3)``.
         rotation: Rotation from world axes to camera axes, with shape
             ``(3, 3)``.
         translation: Camera-space translation applied after rotation, with
@@ -137,12 +137,12 @@ def transform_world_points_to_camera(
         viewing axis.
 
     Raises:
-        ValueError: If an input has an unexpected shape, or if ``points`` and
+        ValueError: If an input has an unexpected shape, or if ``points_w`` and
             ``rotation`` have different devices or dtypes.
     """
-    if points.ndim != 2 or points.shape[1] != 3:
+    if points_w.ndim != 2 or points_w.shape[1] != 3:
         raise ValueError(
-            f"Expected points shape (N, 3), received {tuple(points.shape)}"
+            f"Expected points_w shape (N, 3), received {tuple(points_w.shape)}"
         )
     if rotation.shape != (3, 3):
         raise ValueError(
@@ -152,22 +152,22 @@ def transform_world_points_to_camera(
         raise ValueError(
             "Expected translation shape (3,), received " f"{tuple(translation.shape)}"
         )
-    if points.device != rotation.device:
+    if points_w.device != rotation.device:
         raise ValueError(
             "Points and camera must be on the same device; "
-            f"received {points.device} and {rotation.device}"
+            f"received {points_w.device} and {rotation.device}"
         )
-    if points.dtype != rotation.dtype:
+    if points_w.dtype != rotation.dtype:
         raise ValueError(
             "Points and camera must have the same dtype; "
-            f"received {points.dtype} and {rotation.dtype}"
+            f"received {points_w.dtype} and {rotation.dtype}"
         )
 
-    return points @ rotation.mT + translation
+    return points_w @ rotation.mT + translation
 
 
 def project_camera_points_to_pixels(
-    points: torch.Tensor,
+    points_c: torch.Tensor,
     focal_length: torch.Tensor,
     principal_point: torch.Tensor,
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -178,7 +178,7 @@ def project_camera_points_to_pixels(
     applied.
 
     Args:
-        points: Camera-space Cartesian coordinates ``(x, y, z)`` with shape
+        points_c: Camera-space Cartesian coordinates ``(x, y, z)`` with shape
             ``(N, 3)``.
         focal_length: Focal lengths ``(fx, fy)`` in pixels, with shape ``(2,)``.
         principal_point: Principal point ``(cx, cy)`` in pixels, with shape
@@ -191,12 +191,12 @@ def project_camera_points_to_pixels(
         pixel coordinates.
 
     Raises:
-        ValueError: If ``points`` does not have shape ``(N, 3)``, or if an
+        ValueError: If ``points_c`` does not have shape ``(N, 3)``, or if an
             intrinsic parameter does not have shape ``(2,)``.
     """
-    if points.ndim != 2 or points.shape[1] != 3:
+    if points_c.ndim != 2 or points_c.shape[1] != 3:
         raise ValueError(
-            f"Expected points shape (N, 3), received {tuple(points.shape)}"
+            f"Expected points_c shape (N, 3), received {tuple(points_c.shape)}"
         )
     if focal_length.shape != (2,):
         raise ValueError(
@@ -208,14 +208,14 @@ def project_camera_points_to_pixels(
             f"{tuple(principal_point.shape)}"
         )
 
-    depths = points[:, 2]
-    normalized = points[:, :2] / depths[:, None]
+    depths = points_c[:, 2]
+    normalized = points_c[:, :2] / depths[:, None]
     pixels = normalized * focal_length + principal_point
     return pixels, depths
 
 
 def project_world_points_to_pixels(
-    points: torch.Tensor,
+    points_w: torch.Tensor,
     rotation: torch.Tensor,
     translation: torch.Tensor,
     focal_length: torch.Tensor,
@@ -224,7 +224,7 @@ def project_world_points_to_pixels(
     """Project world-space 3D points into image pixels with a pinhole camera.
 
     Args:
-        points: World-space points with shape ``(N, 3)``.
+        points_w: World-space points with shape ``(N, 3)``.
         rotation: World-to-camera rotation matrix with shape ``(3, 3)``.
         translation: World-to-camera translation with shape ``(3,)``.
         focal_length: Horizontal and vertical focal lengths with shape ``(2,)``.
@@ -236,16 +236,16 @@ def project_world_points_to_pixels(
         non-positive depth. Distortion is not applied.
 
     Raises:
-        ValueError: If any input has an unexpected shape, or if ``points`` and
+        ValueError: If any input has an unexpected shape, or if ``points_w`` and
             ``rotation`` have different devices or dtypes.
     """
-    camera_points = transform_world_points_to_camera(
-        points,
+    points_c = transform_world_points_to_camera(
+        points_w,
         rotation,
         translation,
     )
     return project_camera_points_to_pixels(
-        camera_points,
+        points_c,
         focal_length,
         principal_point,
     )

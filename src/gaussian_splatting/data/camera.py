@@ -138,36 +138,36 @@ class Camera:
         """Return the 3x4 world-to-image projection matrix ``K [R | t]``."""
         return self.intrinsic_matrix @ self.world_to_camera[:3]
 
-    def transform_world_points_to_camera(self, points: torch.Tensor) -> torch.Tensor:
+    def transform_world_points_to_camera(self, points_w: torch.Tensor) -> torch.Tensor:
         """Express world-space points in this camera's coordinate frame.
 
         Args:
-            points: World-space Cartesian coordinates with shape ``(N, 3)``.
+            points_w: World-space Cartesian coordinates with shape ``(N, 3)``.
 
         Returns:
             Camera-space coordinates with shape ``(N, 3)``. Their third
             component is signed camera-space depth.
 
         Raises:
-            ValueError: If ``points`` does not have shape ``(N, 3)`` or does
+            ValueError: If ``points_w`` does not have shape ``(N, 3)`` or does
                 not share the camera's device and dtype.
         """
         return transform_world_points_to_camera(
-            points,
+            points_w,
             self.rotation,
             self.translation,
         )
 
     def project_camera_points_to_pixels(
         self,
-        points: torch.Tensor,
+        points_c: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Project camera-space points into pixels using this camera's intrinsics.
 
         Lens distortion and image-bound clipping are not applied.
 
         Args:
-            points: Camera-space coordinates ``(x, y, z)`` with shape
+            points_c: Camera-space coordinates ``(x, y, z)`` with shape
                 ``(N, 3)``.
 
         Returns:
@@ -176,22 +176,22 @@ class Camera:
             produce non-finite pixel coordinates.
 
         Raises:
-            ValueError: If ``points`` does not have shape ``(N, 3)``.
+            ValueError: If ``points_c`` does not have shape ``(N, 3)``.
         """
         return project_camera_points_to_pixels(
-            points,
+            points_c,
             self.focal_length,
             self.principal_point,
         )
 
     def project_world_points_to_pixels(
         self,
-        points: torch.Tensor,
+        points_w: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Project world-space 3D points into image pixels.
 
         Args:
-            points: Tensor of shape ``(N, 3)`` containing world-space points 
+            points_w: Tensor of shape ``(N, 3)`` containing world-space points
                 ``(x, y, z)``.
 
         Returns:
@@ -200,10 +200,10 @@ class Camera:
             have non-positive depth. Distortion is not applied.
 
         Raises:
-            ValueError: If ``points`` does not have shape ``(N, 3)``.
+            ValueError: If ``points_w`` does not have shape ``(N, 3)``.
         """
         return project_world_points_to_pixels(
-            points,
+            points_w,
             self.rotation,
             self.translation,
             self.focal_length,

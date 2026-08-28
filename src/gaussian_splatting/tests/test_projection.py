@@ -167,7 +167,7 @@ def test_camera_projection_jacobian_matches_autograd() -> None:
 @pytest.mark.parametrize(
     ("points", "focal_length", "message"),
     [
-        (torch.zeros(3), torch.ones(2), "Expected points shape"),
+        (torch.zeros(3), torch.ones(2), "Expected points_c shape"),
         (torch.zeros((1, 3)), torch.ones(3), "Expected focal_length shape"),
     ],
 )
@@ -183,7 +183,7 @@ def test_camera_projection_jacobian_rejects_invalid_shapes(
 @pytest.mark.parametrize(
     ("points", "rotation", "translation", "message"),
     [
-        (torch.zeros(3), torch.eye(3), torch.zeros(3), "Expected points shape"),
+        (torch.zeros(3), torch.eye(3), torch.zeros(3), "Expected points_w shape"),
         (
             torch.zeros((1, 3)),
             torch.eye(4),
@@ -215,7 +215,7 @@ def test_world_to_camera_transform_rejects_invalid_shapes(
             torch.zeros(3),
             torch.ones(2),
             torch.zeros(2),
-            "Expected points shape",
+            "Expected points_c shape",
         ),
         (
             torch.zeros((1, 3)),
@@ -271,7 +271,7 @@ def test_projection_matrix_matches_world_to_pixel_method() -> None:
 def test_world_to_pixel_projection_rejects_invalid_shape() -> None:
     camera = make_camera()
 
-    with pytest.raises(ValueError, match="Expected points shape"):
+    with pytest.raises(ValueError, match="Expected points_w shape"):
         camera.project_world_points_to_pixels(torch.zeros(3))
 
 
