@@ -1,5 +1,6 @@
 import torch
 
+from gaussian_splatting.data.camera import Camera
 from gaussian_splatting.utils.geometry import compute_camera_to_pixel_jacobian
 
 
@@ -75,3 +76,86 @@ def project_covariance_to_2d(
     )
 
     return jacobian @ covariance_3d_c @ jacobian.mT
+
+
+def transform_gaussian_means_to_camera(
+    means_w: torch.Tensor,
+    camera: Camera,
+) -> torch.Tensor:
+    """Express world-space Gaussian means in a camera coordinate frame.
+
+    Args:
+        means_w: World-space Gaussian centers with shape ``(N, 3)``.
+        camera: Camera providing the world-to-camera pose.
+
+    Returns:
+        Camera-space Gaussian centers ``means_c`` with shape ``(N, 3)``. The
+        final coordinate is signed camera depth.
+
+    Raises:
+        ValueError: If ``means_w`` has an invalid shape or does not share the
+            camera's device and dtype.
+    """
+    if means_w.ndim != 2 or means_w.shape[1] != 3:
+        raise ValueError(
+            f"Expected means_w shape (N, 3), received {tuple(means_w.shape)}"
+        )
+
+    return camera.transform_world_points_to_camera(points_w=means_w)
+
+
+def project_gaussian_means_to_pixels(
+    means_c: torch.Tensor,
+    camera: Camera,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Project camera-space Gaussian means into pixel coordinates.
+
+    Args:
+        means_c: Camera-space Gaussian centers with shape ``(N, 3)``.
+        camera: Camera providing the pinhole intrinsics.
+
+    Returns:
+        A tuple containing pixel-space Gaussian centers ``means_px`` with
+        shape ``(N, 2)`` and signed camera depths ``depths_c`` with shape
+        ``(N,)``.
+
+    Raises:
+        ValueError: If ``means_c`` does not have shape ``(N, 3)``.
+    """
+    if means_c.ndim != 2 or means_c.shape[1] != 3:
+        raise ValueError(
+            f"Expected means_c shape (N, 3), received {tuple(means_c.shape)}"
+        )
+
+    return camera.project_camera_points_to_pixels(points_c=means_c)
+
+
+def project_gaussian_means(
+    means_w: torch.Tensor,
+    camera: Camera,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Transform and project world-space Gaussian means into one camera.
+
+    Args:
+        means_w: World-space Gaussian centers with shape ``(N, 3)``.
+        camera: Camera providing the world-to-camera pose and pinhole
+            intrinsics.
+
+    Returns:
+        A tuple containing camera-space centers ``means_c`` with shape
+        ``(N, 3)``, pixel-space centers ``means_px`` with shape ``(N, 2)``,
+        and signed camera depths ``depths_c`` with shape ``(N,)``.
+
+    Raises:
+        ValueError: If ``means_w`` has an invalid shape or does not share the
+            camera's device and dtype.
+    """
+    means_c = transform_gaussian_means_to_camera(
+        means_w=means_w,
+        camera=camera,
+    )
+    means_px, depths_c = project_gaussian_means_to_pixels(
+        means_c=means_c,
+        camera=camera,
+    )
+    return means_c, means_px, depths_c

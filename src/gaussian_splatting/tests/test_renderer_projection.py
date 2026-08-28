@@ -1,7 +1,85 @@
 import pytest
 import torch
 
-from gaussian_splatting.renderer.projections import project_covariance_to_2d
+from gaussian_splatting.data import Camera
+from gaussian_splatting.renderer.projections import (
+    project_covariance_to_2d,
+    project_gaussian_means,
+    project_gaussian_means_to_pixels,
+    transform_gaussian_means_to_camera,
+)
+
+
+def make_camera() -> Camera:
+    return Camera(
+        width=640,
+        height=480,
+        fx=100.0,
+        fy=200.0,
+        cx=10.0,
+        cy=20.0,
+        rotation=torch.eye(3),
+        translation=torch.tensor([1.0, -2.0, 3.0]),
+    )
+
+
+def test_transforms_and_projects_gaussian_means_in_two_stages() -> None:
+    means_w = torch.tensor([[0.0, 0.0, 2.0], [-1.0, 2.0, 1.0]])
+    camera = make_camera()
+
+    means_c = transform_gaussian_means_to_camera(means_w, camera)
+    means_px, depths_c = project_gaussian_means_to_pixels(means_c, camera)
+
+    torch.testing.assert_close(
+        means_c,
+        torch.tensor([[1.0, -2.0, 5.0], [0.0, 0.0, 4.0]]),
+    )
+    torch.testing.assert_close(means_px, torch.tensor([[30.0, -60.0], [10.0, 20.0]]))
+    torch.testing.assert_close(depths_c, torch.tensor([5.0, 4.0]))
+
+
+def test_project_gaussian_means_combines_both_projection_stages() -> None:
+    means_w = torch.tensor([[0.0, 0.0, 2.0], [-1.0, 2.0, 1.0]])
+    camera = make_camera()
+
+    means_c, means_px, depths_c = project_gaussian_means(means_w, camera)
+
+    expected_means_c = transform_gaussian_means_to_camera(means_w, camera)
+    expected_means_px, expected_depths_c = project_gaussian_means_to_pixels(
+        expected_means_c,
+        camera,
+    )
+    torch.testing.assert_close(means_c, expected_means_c)
+    torch.testing.assert_close(means_px, expected_means_px)
+    torch.testing.assert_close(depths_c, expected_depths_c)
+
+
+def test_project_gaussian_means_is_differentiable() -> None:
+    means_w = torch.tensor(
+        [[0.0, 0.0, 2.0], [-1.0, 2.0, 1.0]],
+        requires_grad=True,
+    )
+
+    means_c, means_px, depths_c = project_gaussian_means(means_w, make_camera())
+    (
+        means_c.square().sum() + means_px.square().sum() + depths_c.square().sum()
+    ).backward()
+
+    assert means_w.grad is not None
+    assert torch.isfinite(means_w.grad).all()
+
+
+def test_project_gaussian_means_rejects_invalid_world_mean_shape() -> None:
+    with pytest.raises(ValueError, match="means_w shape"):
+        project_gaussian_means(torch.zeros(3), make_camera())
+
+
+def test_project_gaussian_means_rejects_mismatched_dtype() -> None:
+    with pytest.raises(ValueError, match="same dtype"):
+        project_gaussian_means(
+            torch.zeros((1, 3), dtype=torch.float64),
+            make_camera(),
+        )
 
 
 def test_projects_covariance_with_perspective_depth_coupling() -> None:
