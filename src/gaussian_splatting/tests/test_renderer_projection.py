@@ -3,9 +3,11 @@ import torch
 
 from gaussian_splatting.data import Camera
 from gaussian_splatting.renderer.projections import (
+    project_gaussian_covariances_camera_to_pixels,
     project_gaussian_covariances_world_to_pixels,
     project_gaussian_means_camera_to_pixels,
     project_gaussian_means_world_to_pixels,
+    transform_gaussian_covariances_world_to_camera,
     transform_gaussian_means_world_to_camera,
 )
 
@@ -107,10 +109,23 @@ def test_rotates_world_covariance_into_camera_frame() -> None:
     covariances_w = torch.diag(torch.tensor([1.0, 4.0, 9.0])).unsqueeze(0)
     rotation_wc = torch.tensor([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
 
-    covariances_px = project_gaussian_covariances_world_to_pixels(
+    covariances_c = transform_gaussian_covariances_world_to_camera(
         covariances_w=covariances_w,
-        means_c=torch.tensor([[0.0, 0.0, 2.0]]),
         rotation_wc=rotation_wc,
+    )
+
+    torch.testing.assert_close(
+        covariances_c,
+        torch.diag(torch.tensor([4.0, 1.0, 9.0])).unsqueeze(0),
+    )
+
+
+def test_projects_camera_covariance_into_pixel_space() -> None:
+    covariances_c = torch.diag(torch.tensor([4.0, 1.0, 9.0])).unsqueeze(0)
+
+    covariances_px = project_gaussian_covariances_camera_to_pixels(
+        covariances_c=covariances_c,
+        means_c=torch.tensor([[0.0, 0.0, 2.0]]),
         focal_lengths_px=torch.tensor([2.0, 2.0]),
     )
 
