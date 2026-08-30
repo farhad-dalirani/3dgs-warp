@@ -77,7 +77,7 @@ def test_indices_with_invertible_covariances_preserves_original_indices() -> Non
         (
             torch.zeros((1, 1), dtype=torch.int64),
             torch.eye(2).unsqueeze(0),
-            "indices shape",
+            "gaussian_indices shape",
         ),
         (
             torch.zeros(1, dtype=torch.int64),
@@ -106,7 +106,7 @@ def test_indices_with_invertible_covariances_rejects_invalid_shapes(
 def test_indices_with_invertible_covariances_rejects_invalid_dtypes() -> None:
     culling = make_culling()
 
-    with pytest.raises(TypeError, match="indices"):
+    with pytest.raises(TypeError, match="gaussian_indices"):
         culling.indices_with_invertible_covariances(
             torch.zeros(1),
             torch.eye(2).unsqueeze(0),

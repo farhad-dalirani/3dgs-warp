@@ -67,45 +67,50 @@ class Culling:
 
     def indices_with_invertible_covariances(
         self,
-        indices: torch.Tensor,
+        gaussian_indices: torch.Tensor,
         covariances_px: torch.Tensor,
     ) -> torch.Tensor:
         """Return original indices whose projected covariances are invertible.
 
         Args:
-            indices: Original Gaussian indices with shape ``(N,)`` and dtype
-                ``torch.int64``.
-            covariances_px: Corresponding pixel-space covariance matrices with
-                shape ``(N, 2, 2)``.
+            gaussian_indices: Indices into the original, unfiltered Gaussian
+                batch, with shape ``(N,)`` and dtype ``torch.int64``. Entry
+                ``gaussian_indices[i]`` identifies the Gaussian represented by
+                ``covariances_px[i]``. This can be the output of an earlier
+                culling stage such as ``indices_beyond_near_plane``.
+            covariances_px: Pixel-space covariance matrices corresponding
+                one-to-one with ``gaussian_indices``, with shape ``(N, 2, 2)``.
         Returns:
-            The subset of ``indices`` with finite determinants strictly greater
-            than the configured ``determinant_epsilon``, preserving input order.
+            The subset of ``gaussian_indices`` with finite determinants strictly
+            greater than the configured ``determinant_epsilon``, preserving
+            input order.
 
         Raises:
             TypeError: If indices are not ``torch.int64`` or covariances are not
                 floating point.
             ValueError: If input shapes, batch sizes, or devices do not match.
         """
-        if indices.dtype != torch.int64:
-            raise TypeError("indices must have dtype torch.int64")
+        if gaussian_indices.dtype != torch.int64:
+            raise TypeError("gaussian_indices must have dtype torch.int64")
         if not torch.is_floating_point(covariances_px):
             raise TypeError("covariances_px must have a floating-point dtype")
-        if indices.ndim != 1:
+        if gaussian_indices.ndim != 1:
             raise ValueError(
-                f"Expected indices shape (N,), received {tuple(indices.shape)}"
+                "Expected gaussian_indices shape (N,), received "
+                f"{tuple(gaussian_indices.shape)}"
             )
         if covariances_px.ndim != 3 or covariances_px.shape[1:] != (2, 2):
             raise ValueError(
                 "Expected covariances_px shape (N, 2, 2), received "
                 f"{tuple(covariances_px.shape)}"
             )
-        if indices.shape[0] != covariances_px.shape[0]:
+        if gaussian_indices.shape[0] != covariances_px.shape[0]:
             raise ValueError(
                 "Indices and covariances must have the same batch size; received "
-                f"{indices.shape[0]} and {covariances_px.shape[0]}"
+                f"{gaussian_indices.shape[0]} and {covariances_px.shape[0]}"
             )
-        if indices.device != covariances_px.device:
+        if gaussian_indices.device != covariances_px.device:
             raise ValueError("Indices and covariances must use the same device")
         determinants = torch.linalg.det(covariances_px)
         valid = torch.isfinite(determinants) & (determinants > self.determinant_epsilon)
-        return indices[valid]
+        return gaussian_indices[valid]
