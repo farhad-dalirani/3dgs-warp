@@ -6,6 +6,10 @@ from gaussian_splatting.renderer.culling import Culling
 from gaussian_splatting.renderer.factory import create_culling
 
 
+def make_culling() -> Culling:
+    return Culling(near_camera_threshold=0.2, determinant_epsilon=1e-8)
+
+
 def test_indices_beyond_near_plane_returns_surviving_indices() -> None:
     means_c = torch.tensor(
         [
@@ -16,9 +20,7 @@ def test_indices_beyond_near_plane_returns_surviving_indices() -> None:
         ]
     )
 
-    surviving_indices = Culling(near_camera_threshold=0.2).indices_beyond_near_plane(
-        means_c
-    )
+    surviving_indices = make_culling().indices_beyond_near_plane(means_c)
 
     torch.testing.assert_close(surviving_indices, torch.tensor([2, 3]))
 
@@ -37,21 +39,91 @@ def test_indices_beyond_near_plane_rejects_invalid_shape(
     shape: tuple[int, ...],
 ) -> None:
     with pytest.raises(ValueError, match="means_c shape"):
-        Culling(near_camera_threshold=0.2).indices_beyond_near_plane(torch.zeros(shape))
+        make_culling().indices_beyond_near_plane(torch.zeros(shape))
 
 
 def test_indices_beyond_near_plane_rejects_integer_input() -> None:
     with pytest.raises(TypeError, match="floating-point dtype"):
-        Culling(near_camera_threshold=0.2).indices_beyond_near_plane(
-            torch.zeros((1, 3), dtype=torch.int64)
-        )
+        make_culling().indices_beyond_near_plane(torch.zeros((1, 3), dtype=torch.int64))
 
 
 def test_indices_beyond_near_plane_rejects_non_finite_input() -> None:
     with pytest.raises(ValueError, match="finite values"):
-        Culling(near_camera_threshold=0.2).indices_beyond_near_plane(
-            torch.tensor([[0.0, 0.0, torch.nan]])
+        make_culling().indices_beyond_near_plane(torch.tensor([[0.0, 0.0, torch.nan]]))
+
+
+def test_indices_with_invertible_covariances_preserves_original_indices() -> None:
+    indices = torch.tensor([2, 5, 9, 12])
+    covariances_px = torch.tensor(
+        [
+            [[2.0, 0.0], [0.0, 3.0]],
+            [[1.0, 1.0], [1.0, 1.0]],
+            [[float("nan"), 0.0], [0.0, 1.0]],
+            [[1.0, 0.0], [0.0, 1e-9]],
+        ]
+    )
+
+    surviving_indices = make_culling().indices_with_invertible_covariances(
+        indices,
+        covariances_px,
+    )
+
+    torch.testing.assert_close(surviving_indices, torch.tensor([2]))
+
+
+@pytest.mark.parametrize(
+    ("indices", "covariances_px", "message"),
+    [
+        (
+            torch.zeros((1, 1), dtype=torch.int64),
+            torch.eye(2).unsqueeze(0),
+            "indices shape",
+        ),
+        (
+            torch.zeros(1, dtype=torch.int64),
+            torch.eye(3).unsqueeze(0),
+            "covariances_px shape",
+        ),
+        (
+            torch.zeros(2, dtype=torch.int64),
+            torch.eye(2).unsqueeze(0),
+            "same batch size",
+        ),
+    ],
+)
+def test_indices_with_invertible_covariances_rejects_invalid_shapes(
+    indices: torch.Tensor,
+    covariances_px: torch.Tensor,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        make_culling().indices_with_invertible_covariances(
+            indices,
+            covariances_px,
         )
+
+
+def test_indices_with_invertible_covariances_rejects_invalid_dtypes() -> None:
+    culling = make_culling()
+
+    with pytest.raises(TypeError, match="indices"):
+        culling.indices_with_invertible_covariances(
+            torch.zeros(1),
+            torch.eye(2).unsqueeze(0),
+        )
+    with pytest.raises(TypeError, match="covariances_px"):
+        culling.indices_with_invertible_covariances(
+            torch.zeros(1, dtype=torch.int64),
+            torch.eye(2, dtype=torch.int64).unsqueeze(0),
+        )
+
+
+@pytest.mark.parametrize("epsilon", [-1.0, float("inf"), float("nan")])
+def test_indices_with_invertible_covariances_rejects_invalid_epsilon(
+    epsilon: float,
+) -> None:
+    with pytest.raises(ValueError, match="determinant_epsilon"):
+        Culling(near_camera_threshold=0.2, determinant_epsilon=epsilon)
 
 
 @pytest.mark.parametrize("threshold", [0.0, -0.1, float("inf"), float("nan")])
@@ -63,13 +135,14 @@ def test_renderer_config_rejects_invalid_near_threshold(threshold: float) -> Non
 @pytest.mark.parametrize("threshold", [0.0, -0.1, float("inf"), float("nan")])
 def test_culling_rejects_invalid_near_threshold(threshold: float) -> None:
     with pytest.raises(ValueError, match="near_camera_threshold"):
-        Culling(near_camera_threshold=threshold)
+        Culling(near_camera_threshold=threshold, determinant_epsilon=1e-8)
 
 
 def test_create_culling_uses_default_renderer_config() -> None:
     culling = create_culling()
 
     assert culling.near_camera_threshold == RendererConfig().near_camera_threshold
+    assert culling.determinant_epsilon == RendererConfig().determinant_epsilon
 
 
 def test_renderer_config_exposes_projection_stability_controls() -> None:
@@ -77,6 +150,13 @@ def test_renderer_config_exposes_projection_stability_controls() -> None:
 
     assert config.guard_band_factor == 1.3
     assert config.minimum_variance_px == 0.3
+    assert config.determinant_epsilon == 1e-8
+
+
+@pytest.mark.parametrize("epsilon", [-1.0, float("inf"), float("nan")])
+def test_renderer_config_rejects_invalid_determinant_epsilon(epsilon: float) -> None:
+    with pytest.raises(ValueError, match="determinant_epsilon"):
+        RendererConfig(determinant_epsilon=epsilon)
 
 
 @pytest.mark.parametrize("factor", [0.0, -0.1, float("inf"), float("nan")])

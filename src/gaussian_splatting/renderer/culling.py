@@ -6,11 +6,17 @@ import torch
 class Culling:
     """Select Gaussians that can safely continue through rendering."""
 
-    def __init__(self, near_camera_threshold: float) -> None:
+    def __init__(
+        self,
+        near_camera_threshold: float,
+        determinant_epsilon: float,
+    ) -> None:
         """Create culling operations with a near-camera threshold.
 
         Args:
             near_camera_threshold: Minimum accepted positive camera-space depth.
+            determinant_epsilon: Smallest accepted projected covariance
+                determinant.
 
         Raises:
             ValueError: If ``near_camera_threshold`` is not finite and positive.
@@ -19,7 +25,12 @@ class Culling:
             raise ValueError("near_camera_threshold must be finite")
         if near_camera_threshold <= 0.0:
             raise ValueError("near_camera_threshold must be greater than zero")
+        if not math.isfinite(determinant_epsilon):
+            raise ValueError("determinant_epsilon must be finite")
+        if determinant_epsilon < 0.0:
+            raise ValueError("determinant_epsilon must be non-negative")
         self.near_camera_threshold = near_camera_threshold
+        self.determinant_epsilon = determinant_epsilon
 
     def indices_beyond_near_plane(self, means_c: torch.Tensor) -> torch.Tensor:
         """Return indices of Gaussians beyond the camera near plane.
@@ -53,3 +64,48 @@ class Culling:
 
         depths_c = means_c[:, 2]
         return torch.where(depths_c > self.near_camera_threshold)[0]
+
+    def indices_with_invertible_covariances(
+        self,
+        indices: torch.Tensor,
+        covariances_px: torch.Tensor,
+    ) -> torch.Tensor:
+        """Return original indices whose projected covariances are invertible.
+
+        Args:
+            indices: Original Gaussian indices with shape ``(N,)`` and dtype
+                ``torch.int64``.
+            covariances_px: Corresponding pixel-space covariance matrices with
+                shape ``(N, 2, 2)``.
+        Returns:
+            The subset of ``indices`` with finite determinants strictly greater
+            than the configured ``determinant_epsilon``, preserving input order.
+
+        Raises:
+            TypeError: If indices are not ``torch.int64`` or covariances are not
+                floating point.
+            ValueError: If input shapes, batch sizes, or devices do not match.
+        """
+        if indices.dtype != torch.int64:
+            raise TypeError("indices must have dtype torch.int64")
+        if not torch.is_floating_point(covariances_px):
+            raise TypeError("covariances_px must have a floating-point dtype")
+        if indices.ndim != 1:
+            raise ValueError(
+                f"Expected indices shape (N,), received {tuple(indices.shape)}"
+            )
+        if covariances_px.ndim != 3 or covariances_px.shape[1:] != (2, 2):
+            raise ValueError(
+                "Expected covariances_px shape (N, 2, 2), received "
+                f"{tuple(covariances_px.shape)}"
+            )
+        if indices.shape[0] != covariances_px.shape[0]:
+            raise ValueError(
+                "Indices and covariances must have the same batch size; received "
+                f"{indices.shape[0]} and {covariances_px.shape[0]}"
+            )
+        if indices.device != covariances_px.device:
+            raise ValueError("Indices and covariances must use the same device")
+        determinants = torch.linalg.det(covariances_px)
+        valid = torch.isfinite(determinants) & (determinants > self.determinant_epsilon)
+        return indices[valid]

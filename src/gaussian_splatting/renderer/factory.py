@@ -9,8 +9,11 @@ def create_culling(config: RendererConfig | None = None) -> Culling:
         config: Renderer controls. Defaults to ``RendererConfig()``.
 
     Returns:
-        Culling operations initialized with the configured near-camera
-        threshold.
+        Culling operations initialized with the configured near-camera and
+        determinant thresholds.
     """
     config = config or RendererConfig()
-    return Culling(near_camera_threshold=config.near_camera_threshold)
+    return Culling(
+        near_camera_threshold=config.near_camera_threshold,
+        determinant_epsilon=config.determinant_epsilon,
+    )
