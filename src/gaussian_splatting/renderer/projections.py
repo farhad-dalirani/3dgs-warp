@@ -4,26 +4,26 @@ from gaussian_splatting.data.camera import Camera
 from gaussian_splatting.utils.geometry import compute_camera_to_pixel_jacobian
 
 
-def project_covariance_to_2d(
-    covariance_3d_w: torch.Tensor,
-    points_c: torch.Tensor,
+def project_gaussian_covariances_world_to_pixels(
+    covariances_w: torch.Tensor,
+    means_c: torch.Tensor,
     rotation_wc: torch.Tensor,
-    focal_length: torch.Tensor,
+    focal_lengths_px: torch.Tensor,
 ) -> torch.Tensor:
     """Project world-space 3D covariances into pixel space.
 
     The covariances are first rotated into the camera frame and then mapped
     through the local Jacobian of pinhole projection:
-    ``covariance_2d = J R_wc covariance_3d_w R_wc.T J.T``.
+    ``covariances_px = J R_wc covariances_w R_wc.T J.T``.
 
     Args:
-        covariance_3d_w: World-space covariance matrices with shape
-            ``(N, 3, 3)``.
-        points_c: Camera-space Gaussian centers with shape ``(N, 3)``. Each
+        covariances_w: World-space covariance matrices with shape ``(N, 3, 3)``.
+        means_c: Camera-space Gaussian centers with shape ``(N, 3)``. Each
             center determines the projection Jacobian for the corresponding
             covariance.
         rotation_wc: World-to-camera rotation matrix with shape ``(3, 3)``.
-        focal_length: Focal lengths ``(fx, fy)`` in pixels with shape ``(2,)``.
+        focal_lengths_px: Focal lengths ``(fx, fy)`` in pixels with shape
+            ``(2,)``.
 
     Returns:
         Pixel-space covariance matrices with shape ``(N, 2, 2)``.
@@ -34,51 +34,52 @@ def project_covariance_to_2d(
             point batch sizes differ, or the inputs do not share a device and
             dtype.
     """
-    if not torch.is_floating_point(covariance_3d_w):
+    if not torch.is_floating_point(covariances_w):
         raise TypeError("Projection inputs must have a floating-point dtype")
-    if covariance_3d_w.ndim != 3 or covariance_3d_w.shape[1:] != (3, 3):
+    if covariances_w.ndim != 3 or covariances_w.shape[1:] != (3, 3):
         raise ValueError(
-            "Expected covariance_3d_w shape (N, 3, 3), received "
-            f"{tuple(covariance_3d_w.shape)}"
+            "Expected covariances_w shape (N, 3, 3), received "
+            f"{tuple(covariances_w.shape)}"
         )
-    if points_c.ndim != 2 or points_c.shape[1] != 3:
+    if means_c.ndim != 2 or means_c.shape[1] != 3:
         raise ValueError(
-            f"Expected points_c shape (N, 3), received {tuple(points_c.shape)}"
+            f"Expected means_c shape (N, 3), received {tuple(means_c.shape)}"
         )
-    if covariance_3d_w.shape[0] != points_c.shape[0]:
+    if covariances_w.shape[0] != means_c.shape[0]:
         raise ValueError(
-            "Covariances and points must have the same batch size; received "
-            f"{covariance_3d_w.shape[0]} and {points_c.shape[0]}"
+            "Covariances and means must have the same batch size; received "
+            f"{covariances_w.shape[0]} and {means_c.shape[0]}"
         )
     if rotation_wc.shape != (3, 3):
         raise ValueError(
             f"Expected rotation_wc shape (3, 3), received {tuple(rotation_wc.shape)}"
         )
-    if focal_length.shape != (2,):
+    if focal_lengths_px.shape != (2,):
         raise ValueError(
-            f"Expected focal_length shape (2,), received {tuple(focal_length.shape)}"
+            "Expected focal_lengths_px shape (2,), received "
+            f"{tuple(focal_lengths_px.shape)}"
         )
 
-    inputs = (points_c, rotation_wc, focal_length)
+    inputs = (means_c, rotation_wc, focal_lengths_px)
     if any(not torch.is_floating_point(value) for value in inputs):
         raise TypeError("Projection inputs must have a floating-point dtype")
     if any(
-        value.device != covariance_3d_w.device or value.dtype != covariance_3d_w.dtype
+        value.device != covariances_w.device or value.dtype != covariances_w.dtype
         for value in inputs
     ):
         raise ValueError("All inputs must use the same device and dtype")
 
-    covariance_3d_c = rotation_wc @ covariance_3d_w @ rotation_wc.mT
+    covariances_c = rotation_wc @ covariances_w @ rotation_wc.mT
 
     jacobian = compute_camera_to_pixel_jacobian(
-        points_c=points_c,
-        focal_length=focal_length,
+        points_c=means_c,
+        focal_length=focal_lengths_px,
     )
 
-    return jacobian @ covariance_3d_c @ jacobian.mT
+    return jacobian @ covariances_c @ jacobian.mT
 
 
-def transform_gaussian_means_to_camera(
+def transform_gaussian_means_world_to_camera(
     means_w: torch.Tensor,
     camera: Camera,
 ) -> torch.Tensor:
@@ -104,7 +105,7 @@ def transform_gaussian_means_to_camera(
     return camera.transform_world_points_to_camera(points_w=means_w)
 
 
-def project_gaussian_means_to_pixels(
+def project_gaussian_means_camera_to_pixels(
     means_c: torch.Tensor,
     camera: Camera,
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -130,7 +131,7 @@ def project_gaussian_means_to_pixels(
     return camera.project_camera_points_to_pixels(points_c=means_c)
 
 
-def project_gaussian_means(
+def project_gaussian_means_world_to_pixels(
     means_w: torch.Tensor,
     camera: Camera,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -150,11 +151,11 @@ def project_gaussian_means(
         ValueError: If ``means_w`` has an invalid shape or does not share the
             camera's device and dtype.
     """
-    means_c = transform_gaussian_means_to_camera(
+    means_c = transform_gaussian_means_world_to_camera(
         means_w=means_w,
         camera=camera,
     )
-    means_px, depths_c = project_gaussian_means_to_pixels(
+    means_px, depths_c = project_gaussian_means_camera_to_pixels(
         means_c=means_c,
         camera=camera,
     )

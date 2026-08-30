@@ -3,10 +3,10 @@ import torch
 
 from gaussian_splatting.data import Camera
 from gaussian_splatting.renderer.projections import (
-    project_covariance_to_2d,
-    project_gaussian_means,
-    project_gaussian_means_to_pixels,
-    transform_gaussian_means_to_camera,
+    project_gaussian_covariances_world_to_pixels,
+    project_gaussian_means_camera_to_pixels,
+    project_gaussian_means_world_to_pixels,
+    transform_gaussian_means_world_to_camera,
 )
 
 
@@ -27,8 +27,8 @@ def test_transforms_and_projects_gaussian_means_in_two_stages() -> None:
     means_w = torch.tensor([[0.0, 0.0, 2.0], [-1.0, 2.0, 1.0]])
     camera = make_camera()
 
-    means_c = transform_gaussian_means_to_camera(means_w, camera)
-    means_px, depths_c = project_gaussian_means_to_pixels(means_c, camera)
+    means_c = transform_gaussian_means_world_to_camera(means_w, camera)
+    means_px, depths_c = project_gaussian_means_camera_to_pixels(means_c, camera)
 
     torch.testing.assert_close(
         means_c,
@@ -42,10 +42,12 @@ def test_project_gaussian_means_combines_both_projection_stages() -> None:
     means_w = torch.tensor([[0.0, 0.0, 2.0], [-1.0, 2.0, 1.0]])
     camera = make_camera()
 
-    means_c, means_px, depths_c = project_gaussian_means(means_w, camera)
+    means_c, means_px, depths_c = project_gaussian_means_world_to_pixels(
+        means_w, camera
+    )
 
-    expected_means_c = transform_gaussian_means_to_camera(means_w, camera)
-    expected_means_px, expected_depths_c = project_gaussian_means_to_pixels(
+    expected_means_c = transform_gaussian_means_world_to_camera(means_w, camera)
+    expected_means_px, expected_depths_c = project_gaussian_means_camera_to_pixels(
         expected_means_c,
         camera,
     )
@@ -60,7 +62,9 @@ def test_project_gaussian_means_is_differentiable() -> None:
         requires_grad=True,
     )
 
-    means_c, means_px, depths_c = project_gaussian_means(means_w, make_camera())
+    means_c, means_px, depths_c = project_gaussian_means_world_to_pixels(
+        means_w, make_camera()
+    )
     (
         means_c.square().sum() + means_px.square().sum() + depths_c.square().sum()
     ).backward()
@@ -71,68 +75,66 @@ def test_project_gaussian_means_is_differentiable() -> None:
 
 def test_project_gaussian_means_rejects_invalid_world_mean_shape() -> None:
     with pytest.raises(ValueError, match="means_w shape"):
-        project_gaussian_means(torch.zeros(3), make_camera())
+        project_gaussian_means_world_to_pixels(torch.zeros(3), make_camera())
 
 
 def test_project_gaussian_means_rejects_mismatched_dtype() -> None:
     with pytest.raises(ValueError, match="same dtype"):
-        project_gaussian_means(
+        project_gaussian_means_world_to_pixels(
             torch.zeros((1, 3), dtype=torch.float64),
             make_camera(),
         )
 
 
 def test_projects_covariance_with_perspective_depth_coupling() -> None:
-    covariance_3d_w = torch.tensor(
-        [[[4.0, 1.0, 2.0], [1.0, 9.0, 3.0], [2.0, 3.0, 16.0]]]
-    )
-    points_c = torch.tensor([[2.0, 1.0, 4.0]])
+    covariances_w = torch.tensor([[[4.0, 1.0, 2.0], [1.0, 9.0, 3.0], [2.0, 3.0, 16.0]]])
+    means_c = torch.tensor([[2.0, 1.0, 4.0]])
 
-    covariance_2d = project_covariance_to_2d(
-        covariance_3d_w=covariance_3d_w,
-        points_c=points_c,
+    covariances_px = project_gaussian_covariances_world_to_pixels(
+        covariances_w=covariances_w,
+        means_c=means_c,
         rotation_wc=torch.eye(3),
-        focal_length=torch.tensor([8.0, 12.0]),
+        focal_lengths_px=torch.tensor([8.0, 12.0]),
     )
 
     # J = [[2, 0, -1], [0, 3, -0.75]] at this camera-space point.
     expected = torch.tensor([[[24.0, 6.0], [6.0, 76.5]]])
-    assert covariance_2d.shape == (1, 2, 2)
-    torch.testing.assert_close(covariance_2d, expected)
+    assert covariances_px.shape == (1, 2, 2)
+    torch.testing.assert_close(covariances_px, expected)
 
 
 def test_rotates_world_covariance_into_camera_frame() -> None:
-    covariance_3d_w = torch.diag(torch.tensor([1.0, 4.0, 9.0])).unsqueeze(0)
+    covariances_w = torch.diag(torch.tensor([1.0, 4.0, 9.0])).unsqueeze(0)
     rotation_wc = torch.tensor([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
 
-    covariance_2d = project_covariance_to_2d(
-        covariance_3d_w=covariance_3d_w,
-        points_c=torch.tensor([[0.0, 0.0, 2.0]]),
+    covariances_px = project_gaussian_covariances_world_to_pixels(
+        covariances_w=covariances_w,
+        means_c=torch.tensor([[0.0, 0.0, 2.0]]),
         rotation_wc=rotation_wc,
-        focal_length=torch.tensor([2.0, 2.0]),
+        focal_lengths_px=torch.tensor([2.0, 2.0]),
     )
 
     torch.testing.assert_close(
-        covariance_2d, torch.diag(torch.tensor([4.0, 1.0])).unsqueeze(0)
+        covariances_px, torch.diag(torch.tensor([4.0, 1.0])).unsqueeze(0)
     )
 
 
 @pytest.mark.parametrize(
-    ("covariance_3d_w", "points_c", "rotation_wc", "focal_length", "message"),
+    ("covariances_w", "means_c", "rotation_wc", "focal_lengths_px", "message"),
     [
         (
             torch.eye(3),
             torch.zeros((1, 3)),
             torch.eye(3),
             torch.ones(2),
-            "covariance_3d_w shape",
+            "covariances_w shape",
         ),
         (
             torch.eye(3).unsqueeze(0),
             torch.zeros(3),
             torch.eye(3),
             torch.ones(2),
-            "points_c shape",
+            "means_c shape",
         ),
         (
             torch.eye(3).repeat(2, 1, 1),
@@ -153,29 +155,29 @@ def test_rotates_world_covariance_into_camera_frame() -> None:
             torch.zeros((1, 3)),
             torch.eye(3),
             torch.ones(3),
-            "focal_length shape",
+            "focal_lengths_px shape",
         ),
     ],
 )
 def test_rejects_invalid_shapes(
-    covariance_3d_w: torch.Tensor,
-    points_c: torch.Tensor,
+    covariances_w: torch.Tensor,
+    means_c: torch.Tensor,
     rotation_wc: torch.Tensor,
-    focal_length: torch.Tensor,
+    focal_lengths_px: torch.Tensor,
     message: str,
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        project_covariance_to_2d(
-            covariance_3d_w,
-            points_c,
+        project_gaussian_covariances_world_to_pixels(
+            covariances_w,
+            means_c,
             rotation_wc,
-            focal_length,
+            focal_lengths_px,
         )
 
 
 def test_rejects_mismatched_dtypes() -> None:
     with pytest.raises(ValueError, match="same device and dtype"):
-        project_covariance_to_2d(
+        project_gaussian_covariances_world_to_pixels(
             torch.eye(3, dtype=torch.float64).unsqueeze(0),
             torch.zeros((1, 3)),
             torch.eye(3, dtype=torch.float64),
@@ -185,7 +187,7 @@ def test_rejects_mismatched_dtypes() -> None:
 
 def test_rejects_integer_inputs() -> None:
     with pytest.raises(TypeError, match="floating-point dtype"):
-        project_covariance_to_2d(
+        project_gaussian_covariances_world_to_pixels(
             torch.eye(3, dtype=torch.int64).unsqueeze(0),
             torch.zeros((1, 3), dtype=torch.int64),
             torch.eye(3, dtype=torch.int64),
