@@ -111,6 +111,9 @@ class Culling:
             )
         if gaussian_indices.device != covariances_px.device:
             raise ValueError("Indices and covariances must use the same device")
-        determinants = torch.linalg.det(covariances_px)
+        determinants = (
+            covariances_px[:, 0, 0] * covariances_px[:, 1, 1]
+            - covariances_px[:, 0, 1] * covariances_px[:, 1, 0]
+        )
         valid = torch.isfinite(determinants) & (determinants > self.determinant_epsilon)
         return gaussian_indices[valid]
