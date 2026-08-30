@@ -21,7 +21,7 @@ class Culling:
             raise ValueError("near_camera_threshold must be greater than zero")
         self.near_camera_threshold = near_camera_threshold
 
-    def near_camera_culling(self, means_c: torch.Tensor) -> torch.Tensor:
+    def indices_beyond_near_plane(self, means_c: torch.Tensor) -> torch.Tensor:
         """Return indices of Gaussians beyond the camera near plane.
 
         A Gaussian survives when its signed camera-space depth is strictly
