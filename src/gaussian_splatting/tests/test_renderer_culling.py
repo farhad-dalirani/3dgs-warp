@@ -66,3 +66,22 @@ def test_create_culling_uses_default_renderer_config() -> None:
     culling = create_culling()
 
     assert culling.near_camera_threshold == RendererConfig().near_camera_threshold
+
+
+def test_renderer_config_exposes_projection_stability_controls() -> None:
+    config = RendererConfig()
+
+    assert config.guard_band_factor == 1.3
+    assert config.minimum_variance_px == 0.3
+
+
+@pytest.mark.parametrize("factor", [0.0, -0.1, float("inf"), float("nan")])
+def test_renderer_config_rejects_invalid_guard_band_factor(factor: float) -> None:
+    with pytest.raises(ValueError, match="guard_band_factor"):
+        RendererConfig(guard_band_factor=factor)
+
+
+@pytest.mark.parametrize("variance", [-0.1, float("inf"), float("nan")])
+def test_renderer_config_rejects_invalid_minimum_variance(variance: float) -> None:
+    with pytest.raises(ValueError, match="minimum_variance_px"):
+        RendererConfig(minimum_variance_px=variance)

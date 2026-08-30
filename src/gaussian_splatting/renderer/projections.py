@@ -1,7 +1,8 @@
+import math
+
 import torch
 
 from gaussian_splatting.data.camera import Camera
-from gaussian_splatting.utils.geometry import compute_camera_to_pixel_jacobian
 
 
 def transform_gaussian_covariances_world_to_camera(
@@ -48,27 +49,45 @@ def project_gaussian_covariances_camera_to_pixels(
     covariances_c: torch.Tensor,
     means_c: torch.Tensor,
     focal_lengths_px: torch.Tensor,
+    tan_half_fov: torch.Tensor,
+    guard_band_factor: float = 1.3,
+    minimum_variance_px: float = 0.3,
 ) -> torch.Tensor:
     """Project camera-space Gaussian covariances into pixel space.
+
+    This follows the official rasterizer's EWA covariance projection. The
+    perspective ratios used by the Jacobian are clamped to a guard band around
+    the camera field of view, limiting extreme covariance growth for far
+    off-screen Gaussians. An isotropic variance is then added in pixel space to
+    ensure a minimum footprint.
+
+    Gaussians must be near-plane culled before calling this function because
+    the perspective Jacobian divides by camera-space depth.
 
     Args:
         covariances_c: Camera-space covariance matrices with shape
             ``(N, 3, 3)``.
-        means_c: Camera-space Gaussian centers with shape ``(N, 3)``. Each
-            center determines the local projection Jacobian.
+        means_c: Camera-space Gaussian centers with shape ``(N, 3)``.
         focal_lengths_px: Focal lengths ``(fx, fy)`` in pixels with shape
             ``(2,)``.
+        tan_half_fov: Tangents of the horizontal and vertical half fields of
+            view with shape ``(2,)``.
+        guard_band_factor: Multiplier applied to ``tan_half_fov``. The official
+            implementation uses ``1.3``.
+        minimum_variance_px: Isotropic variance added to the two pixel-space
+            covariance diagonal entries. The official implementation uses
+            ``0.3``.
 
     Returns:
         Pixel-space covariance matrices with shape ``(N, 2, 2)``.
 
     Raises:
-        TypeError: If an input is not a floating-point tensor.
-        ValueError: If an input has an unexpected shape, the covariance and
-            mean batch sizes differ, or the inputs do not share a device and
-            dtype.
+        TypeError: If a tensor input is not floating point.
+        ValueError: If an input has an invalid shape, tensor inputs do not
+            share a device and dtype, a depth is non-positive, or a scalar
+            control is invalid.
     """
-    inputs = (covariances_c, means_c, focal_lengths_px)
+    inputs = (covariances_c, means_c, focal_lengths_px, tan_half_fov)
     if any(not torch.is_floating_point(value) for value in inputs):
         raise TypeError("Projection inputs must have a floating-point dtype")
     if covariances_c.ndim != 3 or covariances_c.shape[1:] != (3, 3):
@@ -90,17 +109,59 @@ def project_gaussian_covariances_camera_to_pixels(
             "Expected focal_lengths_px shape (2,), received "
             f"{tuple(focal_lengths_px.shape)}"
         )
+    if tan_half_fov.shape != (2,):
+        raise ValueError(
+            f"Expected tan_half_fov shape (2,), received {tuple(tan_half_fov.shape)}"
+        )
     if any(
         value.device != covariances_c.device or value.dtype != covariances_c.dtype
-        for value in (means_c, focal_lengths_px)
+        for value in (means_c, focal_lengths_px, tan_half_fov)
     ):
         raise ValueError("All inputs must use the same device and dtype")
+    if not torch.all(means_c[:, 2] > 0):
+        raise ValueError("means_c depths must be positive after near-plane culling")
+    if not math.isfinite(guard_band_factor) or guard_band_factor <= 0.0:
+        raise ValueError("guard_band_factor must be greater than zero")
+    if not math.isfinite(minimum_variance_px) or minimum_variance_px < 0.0:
+        raise ValueError("minimum_variance_px must be non-negative")
 
-    jacobian = compute_camera_to_pixel_jacobian(
-        points_c=means_c,
-        focal_length=focal_lengths_px,
+    fx, fy = focal_lengths_px
+    tan_fovx, tan_fovy = tan_half_fov
+
+    x = means_c[:, 0]
+    y = means_c[:, 1]
+    z = means_c[:, 2]
+
+    lim_x = guard_band_factor * tan_fovx
+    lim_y = guard_band_factor * tan_fovy
+
+    x_over_z = x / z
+    y_over_z = y / z
+
+    x_over_z_clamped = x_over_z.clamp(-lim_x, lim_x)
+    y_over_z_clamped = y_over_z.clamp(-lim_y, lim_y)
+
+    # The clamped coordinates are used only for constructing the Jacobian.
+    x_for_j = x_over_z_clamped * z
+    y_for_j = y_over_z_clamped * z
+
+    J = torch.zeros(
+        (means_c.shape[0], 2, 3),
+        device=means_c.device,
+        dtype=means_c.dtype,
     )
-    return jacobian @ covariances_c @ jacobian.mT
+
+    J[:, 0, 0] = fx / z
+    J[:, 0, 2] = -(fx * x_for_j) / (z * z)
+
+    J[:, 1, 1] = fy / z
+    J[:, 1, 2] = -(fy * y_for_j) / (z * z)
+
+    covariances_px = J @ covariances_c @ J.mT
+    identity_px = torch.eye(2, dtype=means_c.dtype, device=means_c.device)
+    covariances_px = covariances_px + minimum_variance_px * identity_px
+
+    return covariances_px
 
 
 def project_gaussian_covariances_world_to_pixels(
@@ -108,12 +169,15 @@ def project_gaussian_covariances_world_to_pixels(
     means_c: torch.Tensor,
     rotation_wc: torch.Tensor,
     focal_lengths_px: torch.Tensor,
+    tan_half_fov: torch.Tensor,
+    guard_band_factor: float = 1.3,
+    minimum_variance_px: float = 0.3,
 ) -> torch.Tensor:
     """Transform and project world-space Gaussian covariances into pixels.
 
     The covariances are first rotated into the camera frame and then mapped
-    through the local Jacobian of pinhole projection:
-    ``covariances_px = J R_wc covariances_w R_wc.T J.T``.
+    through the guarded local Jacobian of pinhole projection. Finally, the
+    configured minimum isotropic pixel variance is added.
 
     Args:
         covariances_w: World-space covariance matrices with shape ``(N, 3, 3)``.
@@ -123,6 +187,10 @@ def project_gaussian_covariances_world_to_pixels(
         rotation_wc: World-to-camera rotation matrix with shape ``(3, 3)``.
         focal_lengths_px: Focal lengths ``(fx, fy)`` in pixels with shape
             ``(2,)``.
+        tan_half_fov: Tangents of the horizontal and vertical half fields of
+            view with shape ``(2,)``.
+        guard_band_factor: Field-of-view guard-band multiplier.
+        minimum_variance_px: Isotropic variance added in pixel space.
 
     Returns:
         Pixel-space covariance matrices with shape ``(N, 2, 2)``.
@@ -141,6 +209,9 @@ def project_gaussian_covariances_world_to_pixels(
         covariances_c=covariances_c,
         means_c=means_c,
         focal_lengths_px=focal_lengths_px,
+        tan_half_fov=tan_half_fov,
+        guard_band_factor=guard_band_factor,
+        minimum_variance_px=minimum_variance_px,
     )
 
 

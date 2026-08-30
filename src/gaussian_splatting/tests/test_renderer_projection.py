@@ -97,10 +97,11 @@ def test_projects_covariance_with_perspective_depth_coupling() -> None:
         means_c=means_c,
         rotation_wc=torch.eye(3),
         focal_lengths_px=torch.tensor([8.0, 12.0]),
+        tan_half_fov=torch.ones(2),
     )
 
     # J = [[2, 0, -1], [0, 3, -0.75]] at this camera-space point.
-    expected = torch.tensor([[[24.0, 6.0], [6.0, 76.5]]])
+    expected = torch.tensor([[[24.3, 6.0], [6.0, 76.8]]])
     assert covariances_px.shape == (1, 2, 2)
     torch.testing.assert_close(covariances_px, expected)
 
@@ -127,11 +128,41 @@ def test_projects_camera_covariance_into_pixel_space() -> None:
         covariances_c=covariances_c,
         means_c=torch.tensor([[0.0, 0.0, 2.0]]),
         focal_lengths_px=torch.tensor([2.0, 2.0]),
+        tan_half_fov=torch.ones(2),
     )
 
     torch.testing.assert_close(
-        covariances_px, torch.diag(torch.tensor([4.0, 1.0])).unsqueeze(0)
+        covariances_px, torch.diag(torch.tensor([4.3, 1.3])).unsqueeze(0)
     )
+
+
+def test_covariance_projection_clamps_jacobian_to_offscreen_guard_band() -> None:
+    covariances_c = torch.diag(torch.tensor([0.0, 0.0, 1.0])).unsqueeze(0)
+
+    covariances_px = project_gaussian_covariances_camera_to_pixels(
+        covariances_c=covariances_c,
+        means_c=torch.tensor([[20.0, 0.0, 2.0]]),
+        focal_lengths_px=torch.tensor([2.0, 2.0]),
+        tan_half_fov=torch.tensor([0.5, 0.5]),
+    )
+
+    # x/z is clamped from 10 to 1.3 * 0.5 before constructing J.
+    torch.testing.assert_close(
+        covariances_px,
+        torch.tensor([[[0.7225, 0.0], [0.0, 0.3]]]),
+    )
+
+
+def test_covariance_projection_can_disable_minimum_pixel_variance() -> None:
+    covariances_px = project_gaussian_covariances_camera_to_pixels(
+        covariances_c=torch.eye(3).unsqueeze(0),
+        means_c=torch.tensor([[0.0, 0.0, 2.0]]),
+        focal_lengths_px=torch.tensor([2.0, 2.0]),
+        tan_half_fov=torch.ones(2),
+        minimum_variance_px=0.0,
+    )
+
+    torch.testing.assert_close(covariances_px, torch.eye(2).unsqueeze(0))
 
 
 @pytest.mark.parametrize(
@@ -187,6 +218,7 @@ def test_rejects_invalid_shapes(
             means_c,
             rotation_wc,
             focal_lengths_px,
+            torch.ones(2),
         )
 
 
@@ -197,6 +229,7 @@ def test_rejects_mismatched_dtypes() -> None:
             torch.zeros((1, 3)),
             torch.eye(3, dtype=torch.float64),
             torch.ones(2, dtype=torch.float64),
+            torch.ones(2, dtype=torch.float64),
         )
 
 
@@ -206,5 +239,6 @@ def test_rejects_integer_inputs() -> None:
             torch.eye(3, dtype=torch.int64).unsqueeze(0),
             torch.zeros((1, 3), dtype=torch.int64),
             torch.eye(3, dtype=torch.int64),
+            torch.ones(2, dtype=torch.int64),
             torch.ones(2, dtype=torch.int64),
         )

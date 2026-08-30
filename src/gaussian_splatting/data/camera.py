@@ -105,6 +105,28 @@ class Camera:
         return self.rotation.new_tensor([self.cx, self.cy])
 
     @property
+    def tan_half_fov(self) -> torch.Tensor:
+        """Return tangents of the horizontal and vertical half fields of view.
+
+        Returns:
+            Tensor ``(tan(fov_x / 2), tan(fov_y / 2))`` with shape ``(2,)``,
+            using the camera tensor device and dtype.
+        """
+        return self.rotation.new_tensor(
+            [self.width / (2.0 * self.fx), self.height / (2.0 * self.fy)]
+        )
+
+    @property
+    def fov(self) -> torch.Tensor:
+        """Return horizontal and vertical fields of view in radians.
+
+        Returns:
+            Tensor ``(fov_x, fov_y)`` with shape ``(2,)``, using the camera
+            tensor device and dtype.
+        """
+        return 2.0 * torch.atan(self.tan_half_fov)
+
+    @property
     def world_to_camera(self) -> torch.Tensor:
         """Return the 4x4 homogeneous world-to-camera transform."""
         transform = torch.eye(
