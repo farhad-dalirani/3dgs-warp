@@ -296,3 +296,29 @@ def project_gaussian_means_world_to_pixels(
         camera=camera,
     )
     return means_c, means_px, depths_c
+
+
+def largest_eigenvalues_2d(covariances_px: torch.Tensor) -> torch.Tensor:
+    """Return the largest eigenvalue of each pixel-space covariance matrix.
+
+    Args:
+        covariances_px: Symmetric 2D covariance matrices with shape
+            ``(..., 2, 2)``.
+
+    Returns:
+        The largest eigenvalue of each covariance matrix, with shape ``(...)``.
+        Each value represents the variance along the corresponding Gaussian's
+        major axis. Its three-standard-deviation radius is
+        ``3 * sqrt(eigenvalue)``.
+
+    Raises:
+        ValueError: If the final two dimensions of ``covariances_px`` are not
+            ``(2, 2)``.
+    """
+    if covariances_px.ndim < 2 or covariances_px.shape[-2:] != (2, 2):
+        raise ValueError(
+            "Expected covariances_px shape (..., 2, 2), received "
+            f"{tuple(covariances_px.shape)}"
+        )
+
+    return torch.linalg.eigvalsh(covariances_px)[..., -1]

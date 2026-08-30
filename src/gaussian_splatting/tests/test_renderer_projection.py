@@ -3,6 +3,7 @@ import torch
 
 from gaussian_splatting.data import Camera
 from gaussian_splatting.renderer.projections import (
+    largest_eigenvalues_2d,
     project_gaussian_covariances_camera_to_pixels,
     project_gaussian_covariances_world_to_pixels,
     project_gaussian_means_camera_to_pixels,
@@ -10,6 +11,36 @@ from gaussian_splatting.renderer.projections import (
     transform_gaussian_covariances_world_to_camera,
     transform_gaussian_means_world_to_camera,
 )
+
+
+def test_largest_eigenvalues_2d_returns_largest_value_for_each_covariance() -> None:
+    covariances_px = torch.tensor(
+        [
+            [[4.0, 0.0], [0.0, 1.0]],
+            [[2.0, 1.0], [1.0, 2.0]],
+        ]
+    )
+
+    eigenvalues = largest_eigenvalues_2d(covariances_px)
+
+    torch.testing.assert_close(eigenvalues, torch.tensor([4.0, 3.0]))
+
+
+def test_largest_eigenvalues_2d_accepts_single_covariance() -> None:
+    eigenvalue = largest_eigenvalues_2d(torch.diag(torch.tensor([2.0, 5.0])))
+
+    torch.testing.assert_close(eigenvalue, torch.tensor(5.0))
+
+
+@pytest.mark.parametrize(
+    "covariances_px",
+    [torch.ones(2), torch.ones((2, 3)), torch.ones((1, 3, 3))],
+)
+def test_largest_eigenvalues_2d_rejects_invalid_shapes(
+    covariances_px: torch.Tensor,
+) -> None:
+    with pytest.raises(ValueError, match=r"shape \(\.\.\., 2, 2\)"):
+        largest_eigenvalues_2d(covariances_px)
 
 
 def make_camera() -> Camera:
