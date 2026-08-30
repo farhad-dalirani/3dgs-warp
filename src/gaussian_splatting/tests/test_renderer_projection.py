@@ -8,6 +8,7 @@ from gaussian_splatting.renderer.projections import (
     project_gaussian_covariances_world_to_pixels,
     project_gaussian_means_camera_to_pixels,
     project_gaussian_means_world_to_pixels,
+    splat_radii_2d,
     transform_gaussian_covariances_world_to_camera,
     transform_gaussian_means_world_to_camera,
 )
@@ -41,6 +42,20 @@ def test_largest_eigenvalues_2d_rejects_invalid_shapes(
 ) -> None:
     with pytest.raises(ValueError, match=r"shape \(\.\.\., 2, 2\)"):
         largest_eigenvalues_2d(covariances_px)
+
+
+def test_splat_radii_2d_returns_rounded_up_three_sigma_radii() -> None:
+    radii = splat_radii_2d(torch.tensor([1.0, 2.0, 4.0]))
+
+    torch.testing.assert_close(radii, torch.tensor([3.0, 5.0, 6.0]))
+
+
+@pytest.mark.parametrize("largest_eigenvalue", [torch.tensor(1.0), torch.ones((2, 1))])
+def test_splat_radii_2d_rejects_invalid_shapes(
+    largest_eigenvalue: torch.Tensor,
+) -> None:
+    with pytest.raises(ValueError, match=r"shape \(N,\)"):
+        splat_radii_2d(largest_eigenvalue)
 
 
 def make_camera() -> Camera:

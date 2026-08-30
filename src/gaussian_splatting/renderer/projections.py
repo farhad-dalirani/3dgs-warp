@@ -322,3 +322,28 @@ def largest_eigenvalues_2d(covariances_px: torch.Tensor) -> torch.Tensor:
         )
 
     return torch.linalg.eigvalsh(covariances_px)[..., -1]
+
+
+def splat_radii_2d(largest_eigenvalue: torch.Tensor) -> torch.Tensor:
+    """Calculate integer three-standard-deviation radii for 2D splats.
+
+    Args:
+        largest_eigenvalue: Largest eigenvalue of each 2D covariance matrix,
+            with shape ``(N,)``. These values are the variances along the
+            splats' major axes.
+
+    Returns:
+        Splat radii in pixels with shape ``(N,)``. Each radius is rounded up
+        so the rasterization bounds contain the full three-standard-deviation
+        extent.
+
+    Raises:
+        ValueError: If ``largest_eigenvalue`` does not have shape ``(N,)``.
+    """
+    if largest_eigenvalue.ndim != 1:
+        raise ValueError(
+            "Expected largest_eigenvalue shape (N,), received "
+            f"{tuple(largest_eigenvalue.shape)}"
+        )
+
+    return torch.ceil(3.0 * torch.sqrt(largest_eigenvalue))
