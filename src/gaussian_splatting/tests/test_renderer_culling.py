@@ -1,0 +1,68 @@
+import pytest
+import torch
+
+from gaussian_splatting.config import RendererConfig
+from gaussian_splatting.renderer.culling import Culling
+from gaussian_splatting.renderer.factory import create_culling
+
+
+def test_near_camera_culling_returns_indices_beyond_near_plane() -> None:
+    means_c = torch.tensor(
+        [
+            [0.0, 0.0, -1.0],
+            [0.0, 0.0, 0.2],
+            [1.0, 2.0, 0.21],
+            [3.0, 4.0, 2.0],
+        ]
+    )
+
+    surviving_indices = Culling(near_camera_threshold=0.2).near_camera_culling(means_c)
+
+    torch.testing.assert_close(surviving_indices, torch.tensor([2, 3]))
+
+
+def test_near_camera_culling_uses_renderer_config_threshold() -> None:
+    culling = create_culling(RendererConfig(near_camera_threshold=1.0))
+    means_c = torch.tensor([[0.0, 0.0, 0.9], [0.0, 0.0, 1.1]])
+
+    surviving_indices = culling.near_camera_culling(means_c)
+
+    torch.testing.assert_close(surviving_indices, torch.tensor([1]))
+
+
+@pytest.mark.parametrize("shape", [(3,), (2, 2), (1, 3, 1)])
+def test_near_camera_culling_rejects_invalid_shape(shape: tuple[int, ...]) -> None:
+    with pytest.raises(ValueError, match="means_c shape"):
+        Culling(near_camera_threshold=0.2).near_camera_culling(torch.zeros(shape))
+
+
+def test_near_camera_culling_rejects_integer_input() -> None:
+    with pytest.raises(TypeError, match="floating-point dtype"):
+        Culling(near_camera_threshold=0.2).near_camera_culling(
+            torch.zeros((1, 3), dtype=torch.int64)
+        )
+
+
+def test_near_camera_culling_rejects_non_finite_input() -> None:
+    with pytest.raises(ValueError, match="finite values"):
+        Culling(near_camera_threshold=0.2).near_camera_culling(
+            torch.tensor([[0.0, 0.0, torch.nan]])
+        )
+
+
+@pytest.mark.parametrize("threshold", [0.0, -0.1, float("inf"), float("nan")])
+def test_renderer_config_rejects_invalid_near_threshold(threshold: float) -> None:
+    with pytest.raises(ValueError, match="near_camera_threshold"):
+        RendererConfig(near_camera_threshold=threshold)
+
+
+@pytest.mark.parametrize("threshold", [0.0, -0.1, float("inf"), float("nan")])
+def test_culling_rejects_invalid_near_threshold(threshold: float) -> None:
+    with pytest.raises(ValueError, match="near_camera_threshold"):
+        Culling(near_camera_threshold=threshold)
+
+
+def test_create_culling_uses_default_renderer_config() -> None:
+    culling = create_culling()
+
+    assert culling.near_camera_threshold == RendererConfig().near_camera_threshold
