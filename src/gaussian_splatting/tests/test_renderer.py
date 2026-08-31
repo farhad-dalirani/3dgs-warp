@@ -1,13 +1,10 @@
 import torch
 
 from gaussian_splatting.config import RendererConfig
+from gaussian_splatting.renderer.alignment import select_aligned, select_aligned_list
 from gaussian_splatting.renderer.culling import Culling
 from gaussian_splatting.renderer.factory import create_renderer
-from gaussian_splatting.renderer.renderer import (
-    Renderer,
-    select_aligned,
-    select_aligned_list,
-)
+from gaussian_splatting.renderer.renderer import Renderer
 
 
 def test_select_aligned_filters_matching_rows_from_all_tensors() -> None:

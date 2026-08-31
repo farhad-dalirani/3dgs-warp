@@ -1,37 +1,18 @@
-import torch
-
 from gaussian_splatting.data.camera import Camera
 from gaussian_splatting.model.gaussian_splatting_model import GaussianSplattingModel
+from gaussian_splatting.renderer.alignment import select_aligned, select_aligned_list
 from gaussian_splatting.renderer.culling import Culling
+from gaussian_splatting.renderer.footprints import largest_eigenvalues_2d
 from gaussian_splatting.renderer.projections import (
-    gaussian_indices_by_tile,
-    largest_eigenvalues_2d,
-    prepare_splat_tile_coverage,
     project_gaussian_covariances_camera_to_pixels,
     project_gaussian_means_camera_to_pixels,
     transform_gaussian_covariances_world_to_camera,
     transform_gaussian_means_world_to_camera,
 )
-
-
-def select_aligned(
-    mask: torch.Tensor,
-    *tensors: torch.Tensor,
-) -> tuple[torch.Tensor, ...]:
-    """Select matching rows from tensors aligned along their first dimension."""
-    return tuple(tensor[mask] for tensor in tensors)
-
-
-def select_aligned_list(
-    mask: torch.Tensor,
-    values: list[torch.Tensor],
-) -> list[torch.Tensor]:
-    """Select entries from a list aligned with a one-dimensional mask."""
-    selected = []
-    for value, keep in zip(values, mask, strict=True):
-        if keep.item():
-            selected.append(value)
-    return selected
+from gaussian_splatting.renderer.tiling import (
+    gaussian_indices_by_tile,
+    prepare_splat_tile_coverage,
+)
 
 
 class Renderer:

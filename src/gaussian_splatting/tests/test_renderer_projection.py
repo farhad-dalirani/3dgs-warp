@@ -2,19 +2,23 @@ import pytest
 import torch
 
 from gaussian_splatting.data import Camera
-from gaussian_splatting.renderer.projections import (
-    gaussian_indices_by_tile,
+from gaussian_splatting.renderer.footprints import (
     largest_eigenvalues_2d,
-    prepare_splat_tile_coverage,
+    splat_bounding_boxes,
+    three_sigma_splat_radii_2d,
+)
+from gaussian_splatting.renderer.projections import (
     project_gaussian_covariances_camera_to_pixels,
     project_gaussian_covariances_world_to_pixels,
     project_gaussian_means_camera_to_pixels,
     project_gaussian_means_world_to_pixels,
-    splat_bounding_boxes,
-    splat_tile_coordinates,
-    three_sigma_splat_radii_2d,
     transform_gaussian_covariances_world_to_camera,
     transform_gaussian_means_world_to_camera,
+)
+from gaussian_splatting.renderer.tiling import (
+    gaussian_indices_by_tile,
+    prepare_splat_tile_coverage,
+    splat_tile_coordinates,
 )
 
 
