@@ -137,11 +137,6 @@ class GaussianSplattingModel(nn.Module):
         )
 
     @property
-    def covariances(self) -> torch.Tensor:
-        """Return world-space covariances as an alias for ``covariances_w``."""
-        return self.covariances_w
-
-    @property
     def appearance_parameters(self) -> dict[str, nn.Parameter]:
         """Return trainable appearance tensors keyed by their semantic name.
 

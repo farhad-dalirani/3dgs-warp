@@ -109,7 +109,7 @@ def test_scales_are_positive_and_differentiable() -> None:
     assert model.log_scales.grad is not None
 
 
-def test_covariances_have_expected_shape_and_are_differentiable() -> None:
+def test_covariances_w_have_expected_shape_and_are_differentiable() -> None:
     model = GaussianSplattingModel(
         (
             torch.tensor([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
@@ -117,25 +117,11 @@ def test_covariances_have_expected_shape_and_are_differentiable() -> None:
         )
     )
 
-    model.covariances.sum().backward()
+    model.covariances_w.sum().backward()
 
-    assert model.covariances.shape == (2, 3, 3)
+    assert model.covariances_w.shape == (2, 3, 3)
     assert model.log_scales.grad is not None
     assert model.quaternions.grad is not None
-
-
-def test_covariances_w_returns_world_space_covariances() -> None:
-    model = GaussianSplattingModel(
-        (
-            torch.tensor([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
-            torch.full((2, 3), 0.5),
-        )
-    )
-
-    covariances_w = model.covariances_w
-
-    assert covariances_w.shape == (2, 3, 3)
-    torch.testing.assert_close(model.covariances, covariances_w)
 
 
 def test_evaluate_colors_returns_direct_rgb_with_gradient_connection() -> None:
