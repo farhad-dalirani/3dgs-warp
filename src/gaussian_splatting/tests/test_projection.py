@@ -48,6 +48,25 @@ def test_camera_exposes_intrinsic_parameter_tensors() -> None:
     assert camera.principal_point.device == camera.rotation.device
 
 
+def test_camera_tile_grid_size_includes_partial_boundary_tiles() -> None:
+    camera = make_camera()
+
+    assert camera.tile_grid_size(16) == (40, 30)
+    assert camera.tile_grid_size(128) == (5, 4)
+
+
+@pytest.mark.parametrize("tile_size", [0, -1])
+def test_camera_tile_grid_size_rejects_non_positive_size(tile_size: int) -> None:
+    with pytest.raises(ValueError, match="tile_size"):
+        make_camera().tile_grid_size(tile_size)
+
+
+@pytest.mark.parametrize("tile_size", [16.0, True])
+def test_camera_tile_grid_size_rejects_non_integer_size(tile_size: object) -> None:
+    with pytest.raises(TypeError, match="tile_size"):
+        make_camera().tile_grid_size(tile_size)  # type: ignore[arg-type]
+
+
 def test_camera_exposes_field_of_view_tensors() -> None:
     camera = make_camera().to(dtype=torch.float64)
 

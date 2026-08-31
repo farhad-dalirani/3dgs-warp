@@ -1,0 +1,62 @@
+import pytest
+
+from gaussian_splatting.utils.tiles import (
+    tile_coordinates_to_id,
+    tile_grid_size,
+    tile_id_to_coordinates,
+)
+
+
+def test_tile_grid_size_includes_partial_boundary_tiles() -> None:
+    assert tile_grid_size(640, 480, 16) == (40, 30)
+    assert tile_grid_size(640, 480, 128) == (5, 4)
+
+
+@pytest.mark.parametrize(
+    ("image_width", "image_height", "tile_size"),
+    [(0, 480, 16), (640, 0, 16), (640, 480, 0)],
+)
+def test_tile_grid_size_rejects_non_positive_dimensions(
+    image_width: int, image_height: int, tile_size: int
+) -> None:
+    with pytest.raises(ValueError, match="greater than zero"):
+        tile_grid_size(image_width, image_height, tile_size)
+
+
+@pytest.mark.parametrize("tile_size", [16.0, True])
+def test_tile_grid_size_rejects_non_integer_size(tile_size: object) -> None:
+    with pytest.raises(TypeError, match="must be integers"):
+        tile_grid_size(640, 480, tile_size)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("tile_x", "tile_y", "tile_id"),
+    [(0, 0, 0), (1, 0, 1), (0, 1, 3), (2, 1, 5)],
+)
+def test_tile_coordinates_and_ids_are_row_major(
+    tile_x: int, tile_y: int, tile_id: int
+) -> None:
+    assert tile_coordinates_to_id(tile_x, tile_y, 3, 2) == tile_id
+    assert tile_id_to_coordinates(tile_id, 3, 2) == (tile_x, tile_y)
+
+
+@pytest.mark.parametrize("tile_x,tile_y", [(-1, 0), (3, 0), (0, -1), (0, 2)])
+def test_tile_coordinates_to_id_rejects_out_of_bounds_coordinates(
+    tile_x: int, tile_y: int
+) -> None:
+    with pytest.raises(ValueError, match="outside the tile grid"):
+        tile_coordinates_to_id(tile_x, tile_y, 3, 2)
+
+
+@pytest.mark.parametrize("tile_id", [-1, 6])
+def test_tile_id_to_coordinates_rejects_out_of_bounds_id(tile_id: int) -> None:
+    with pytest.raises(ValueError, match="outside the tile grid"):
+        tile_id_to_coordinates(tile_id, 3, 2)
+
+
+@pytest.mark.parametrize("tile_count_x,tile_count_y", [(0, 2), (3, 0)])
+def test_tile_helpers_reject_non_positive_grid_dimensions(
+    tile_count_x: int, tile_count_y: int
+) -> None:
+    with pytest.raises(ValueError, match="greater than zero"):
+        tile_coordinates_to_id(0, 0, tile_count_x, tile_count_y)

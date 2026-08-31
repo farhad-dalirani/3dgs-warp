@@ -3,6 +3,7 @@ import math
 import torch
 
 from gaussian_splatting.data.camera import Camera
+from gaussian_splatting.utils.tiles import tile_coordinates_to_id
 
 
 def transform_gaussian_covariances_world_to_camera(
@@ -581,7 +582,7 @@ def gaussian_indices_by_tile(
                 raise ValueError(
                     f"Tile coordinate ({x}, {y}) lies outside the tile grid"
                 )
-            tile_id = y * tile_count_x + x
+            tile_id = tile_coordinates_to_id(x, y, tile_count_x, tile_count_y)
             indices_by_tile[tile_id].append(gaussian_index.item())
 
     return [gaussian_indices.new_tensor(indices) for indices in indices_by_tile]

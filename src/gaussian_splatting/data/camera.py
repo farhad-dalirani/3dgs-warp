@@ -13,6 +13,7 @@ from gaussian_splatting.utils.geometry import (
     quaternion_to_rotation_matrix,
     transform_world_points_to_camera,
 )
+from gaussian_splatting.utils.tiles import tile_grid_size
 
 SUPPORTED_PINHOLE_MODELS = frozenset({"PINHOLE", "SIMPLE_PINHOLE"})
 
@@ -103,6 +104,24 @@ class Camera:
     def principal_point(self) -> torch.Tensor:
         """Return principal-point coordinates ``(cx, cy)`` in pixels."""
         return self.rotation.new_tensor([self.cx, self.cy])
+
+    def tile_grid_size(self, tile_size: int) -> tuple[int, int]:
+        """Return the number of tile columns and rows covering the image.
+
+        Partial tiles along the right and bottom image boundaries are included.
+
+        Args:
+            tile_size: Width and height of each square tile in pixels.
+
+        Returns:
+            ``(tile_count_x, tile_count_y)``, where ``tile_count_x`` is the
+            number of columns and ``tile_count_y`` is the number of rows.
+
+        Raises:
+            TypeError: If ``tile_size`` is not an integer.
+            ValueError: If ``tile_size`` is not positive.
+        """
+        return tile_grid_size(self.width, self.height, tile_size)
 
     @property
     def tan_half_fov(self) -> torch.Tensor:
