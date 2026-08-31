@@ -4,12 +4,14 @@ import torch
 from gaussian_splatting.data import Camera
 from gaussian_splatting.renderer.projections import (
     largest_eigenvalues_2d,
+    prepare_splat_tile_coverage,
     project_gaussian_covariances_camera_to_pixels,
     project_gaussian_covariances_world_to_pixels,
     project_gaussian_means_camera_to_pixels,
     project_gaussian_means_world_to_pixels,
     splat_bounding_boxes,
     splat_radii_2d,
+    splat_tile_coordinates,
     transform_gaussian_covariances_world_to_camera,
     transform_gaussian_means_world_to_camera,
 )
@@ -97,6 +99,94 @@ def test_splat_bounding_boxes_rejects_mismatched_dtypes() -> None:
             torch.ones((1, 2), dtype=torch.float32),
             torch.ones(1, dtype=torch.float64),
         )
+
+
+def test_splat_tile_coordinates_supports_variable_and_empty_coverage() -> None:
+    bounding_boxes = torch.tensor(
+        [
+            [[1.0, 1.0], [20.0, 1.0], [1.0, 10.0], [20.0, 10.0]],
+            [[40.0, 0.0], [50.0, 0.0], [40.0, 10.0], [50.0, 10.0]],
+            [[-20.0, 0.0], [-1.0, 0.0], [-20.0, 10.0], [-1.0, 10.0]],
+        ]
+    )
+
+    covered_tiles = splat_tile_coordinates(
+        bounding_boxes,
+        image_width=32,
+        image_height=32,
+        tile_size=16,
+    )
+
+    assert len(covered_tiles) == 3
+    torch.testing.assert_close(covered_tiles[0], torch.tensor([[0, 0], [1, 0]]))
+    assert covered_tiles[1].shape == (0, 2)
+    assert covered_tiles[2].shape == (0, 2)
+
+
+def test_splat_tile_coordinates_clips_coverage_to_image_tiles() -> None:
+    bounding_boxes = torch.tensor(
+        [[[-5.0, -5.0], [20.0, -5.0], [-5.0, 20.0], [20.0, 20.0]]]
+    )
+
+    covered_tiles = splat_tile_coordinates(
+        bounding_boxes,
+        image_width=32,
+        image_height=32,
+        tile_size=16,
+    )
+
+    torch.testing.assert_close(
+        covered_tiles[0],
+        torch.tensor([[0, 0], [1, 0], [0, 1], [1, 1]]),
+    )
+
+
+def test_splat_tile_coordinates_rejects_invalid_box_shape() -> None:
+    with pytest.raises(ValueError, match="bounding_boxes shape"):
+        splat_tile_coordinates(torch.ones((2, 2)), 32, 32)
+
+
+@pytest.mark.parametrize(
+    ("image_width", "image_height", "tile_size", "message"),
+    [
+        (0, 32, 16, "image_width"),
+        (32, -1, 16, "image_height"),
+        (32, 32, 0, "tile_size"),
+    ],
+)
+def test_splat_tile_coordinates_rejects_non_positive_sizes(
+    image_width: int,
+    image_height: int,
+    tile_size: int,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        splat_tile_coordinates(
+            torch.ones((1, 4, 2)), image_width, image_height, tile_size
+        )
+
+
+def test_prepare_splat_tile_coverage_composes_coverage_stages() -> None:
+    radii, bounding_boxes, covered_tiles = prepare_splat_tile_coverage(
+        means_px=torch.tensor([[8.0, 8.0], [20.0, 8.0]]),
+        largest_eigenvalues=torch.tensor([1.0, 4.0]),
+        image_width=32,
+        image_height=32,
+        tile_size=16,
+    )
+
+    torch.testing.assert_close(radii, torch.tensor([3.0, 6.0]))
+    torch.testing.assert_close(
+        bounding_boxes,
+        torch.tensor(
+            [
+                [[5.0, 5.0], [11.0, 5.0], [5.0, 11.0], [11.0, 11.0]],
+                [[14.0, 2.0], [26.0, 2.0], [14.0, 14.0], [26.0, 14.0]],
+            ]
+        ),
+    )
+    torch.testing.assert_close(covered_tiles[0], torch.tensor([[0, 0]]))
+    torch.testing.assert_close(covered_tiles[1], torch.tensor([[0, 0], [1, 0]]))
 
 
 def make_camera() -> Camera:

@@ -387,3 +387,116 @@ def splat_bounding_boxes(
         [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]]
     )
     return means_px[:, None, :] + splat_radii[:, None, None] * corner_directions
+
+
+def splat_tile_coordinates(
+    bounding_boxes: torch.Tensor,
+    image_width: int,
+    image_height: int,
+    tile_size: int = 16,
+) -> list[torch.Tensor]:
+    """Return the image tiles overlapped by each splat bounding box.
+
+    Args:
+        bounding_boxes: Splat bounding-box corners with shape ``(N, 4, 2)``.
+        image_width: Image width in pixels.
+        image_height: Image height in pixels.
+        tile_size: Width and height of each square tile in pixels.
+
+    Returns:
+        A list containing one integer tensor per splat. Each tensor has shape
+        ``(K, 2)`` and stores covered ``(tile_x, tile_y)`` coordinates. ``K``
+        may differ between splats; a completely off-screen splat produces an
+        empty tensor with shape ``(0, 2)``.
+
+    Raises:
+        TypeError: If an image dimension or ``tile_size`` is not an integer.
+        ValueError: If ``bounding_boxes`` does not have shape ``(N, 4, 2)`` or
+            an image dimension or ``tile_size`` is not positive.
+    """
+    if bounding_boxes.ndim != 3 or bounding_boxes.shape[1:] != (4, 2):
+        raise ValueError(
+            "Expected bounding_boxes shape (N, 4, 2), received "
+            f"{tuple(bounding_boxes.shape)}"
+        )
+    dimensions = {
+        "image_width": image_width,
+        "image_height": image_height,
+        "tile_size": tile_size,
+    }
+    if any(type(value) is not int for value in dimensions.values()):
+        raise TypeError("image_width, image_height, and tile_size must be integers")
+    for name, value in dimensions.items():
+        if value <= 0:
+            raise ValueError(f"{name} must be greater than zero")
+
+    tile_count_x = (image_width + tile_size - 1) // tile_size
+    tile_count_y = (image_height + tile_size - 1) // tile_size
+    tile_min = torch.floor(bounding_boxes.amin(dim=1) / tile_size).to(torch.int64)
+    tile_max = torch.floor(bounding_boxes.amax(dim=1) / tile_size).to(torch.int64)
+
+    covered_tiles = []
+    for minimum, maximum in zip(tile_min, tile_max, strict=True):
+        min_x = max(minimum[0].item(), 0)
+        min_y = max(minimum[1].item(), 0)
+        max_x = min(maximum[0].item(), tile_count_x - 1)
+        max_y = min(maximum[1].item(), tile_count_y - 1)
+
+        if min_x > max_x or min_y > max_y:
+            covered_tiles.append(
+                torch.empty((0, 2), dtype=torch.int64, device=bounding_boxes.device)
+            )
+            continue
+
+        tile_y, tile_x = torch.meshgrid(
+            torch.arange(min_y, max_y + 1, device=bounding_boxes.device),
+            torch.arange(min_x, max_x + 1, device=bounding_boxes.device),
+            indexing="ij",
+        )
+        covered_tiles.append(torch.stack((tile_x.flatten(), tile_y.flatten()), dim=1))
+
+    return covered_tiles
+
+
+def prepare_splat_tile_coverage(
+    means_px: torch.Tensor,
+    largest_eigenvalues: torch.Tensor,
+    image_width: int,
+    image_height: int,
+    tile_size: int = 16,
+) -> tuple[torch.Tensor, torch.Tensor, list[torch.Tensor]]:
+    """Calculate splat radii, bounding boxes, and covered image tiles.
+
+    This composes :func:`splat_radii_2d`, :func:`splat_bounding_boxes`, and
+    :func:`splat_tile_coordinates` into the tile-coverage stage used before
+    rasterization.
+
+    Args:
+        means_px: Pixel-space splat centers with shape ``(N, 2)``.
+        largest_eigenvalues: Largest eigenvalue of each projected 2D
+            covariance matrix, with shape ``(N,)``.
+        image_width: Image width in pixels.
+        image_height: Image height in pixels.
+        tile_size: Width and height of each square tile in pixels.
+
+    Returns:
+        A tuple containing:
+
+        - Integer three-standard-deviation radii with shape ``(N,)``.
+        - Bounding-box corners with shape ``(N, 4, 2)``.
+        - One ``(K, 2)`` covered-tile coordinate tensor per splat.
+
+    Raises:
+        TypeError: If an image dimension or ``tile_size`` is not an integer.
+        ValueError: If an input has an invalid shape or value, the splat batch
+            sizes differ, or tensor inputs do not share a device and dtype.
+    """
+    splat_radii = splat_radii_2d(largest_eigenvalues)
+    bounding_boxes = splat_bounding_boxes(means_px, splat_radii)
+    covered_tiles = splat_tile_coordinates(
+        bounding_boxes=bounding_boxes,
+        image_width=image_width,
+        image_height=image_height,
+        tile_size=tile_size,
+    )
+    return splat_radii, bounding_boxes, covered_tiles
