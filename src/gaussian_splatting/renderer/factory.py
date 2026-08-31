@@ -34,4 +34,5 @@ def create_renderer(config: RendererConfig | None = None) -> Renderer:
         culling=create_culling(config),
         guard_band_factor=config.guard_band_factor,
         minimum_variance_px=config.minimum_variance_px,
+        tile_size=config.tile_size,
     )
