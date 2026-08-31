@@ -52,8 +52,7 @@ def test_indices_beyond_near_plane_rejects_non_finite_input() -> None:
         make_culling().indices_beyond_near_plane(torch.tensor([[0.0, 0.0, torch.nan]]))
 
 
-def test_indices_with_invertible_covariances_preserves_original_indices() -> None:
-    indices = torch.tensor([2, 5, 9, 12])
+def test_invertible_covariance_mask_selects_valid_rows() -> None:
     covariances_px = torch.tensor(
         [
             [[2.0, 0.0], [0.0, 3.0]],
@@ -63,62 +62,35 @@ def test_indices_with_invertible_covariances_preserves_original_indices() -> Non
         ]
     )
 
-    surviving_indices = make_culling().indices_with_invertible_covariances(
-        indices,
-        covariances_px,
-    )
+    valid = make_culling().invertible_covariance_mask(covariances_px)
 
-    torch.testing.assert_close(surviving_indices, torch.tensor([2]))
+    assert valid.dtype == torch.bool
+    torch.testing.assert_close(valid, torch.tensor([True, False, False, False]))
 
 
 @pytest.mark.parametrize(
-    ("indices", "covariances_px", "message"),
+    "covariances_px",
     [
-        (
-            torch.zeros((1, 1), dtype=torch.int64),
-            torch.eye(2).unsqueeze(0),
-            "gaussian_indices shape",
-        ),
-        (
-            torch.zeros(1, dtype=torch.int64),
-            torch.eye(3).unsqueeze(0),
-            "covariances_px shape",
-        ),
-        (
-            torch.zeros(2, dtype=torch.int64),
-            torch.eye(2).unsqueeze(0),
-            "same batch size",
-        ),
+        torch.eye(2),
+        torch.eye(3).unsqueeze(0),
+        torch.ones((1, 2, 3)),
     ],
 )
-def test_indices_with_invertible_covariances_rejects_invalid_shapes(
-    indices: torch.Tensor,
+def test_invertible_covariance_mask_rejects_invalid_shapes(
     covariances_px: torch.Tensor,
-    message: str,
 ) -> None:
-    with pytest.raises(ValueError, match=message):
-        make_culling().indices_with_invertible_covariances(
-            indices,
-            covariances_px,
-        )
+    with pytest.raises(ValueError, match="covariances_px shape"):
+        make_culling().invertible_covariance_mask(covariances_px)
 
 
-def test_indices_with_invertible_covariances_rejects_invalid_dtypes() -> None:
-    culling = make_culling()
-
-    with pytest.raises(TypeError, match="gaussian_indices"):
-        culling.indices_with_invertible_covariances(
-            torch.zeros(1),
-            torch.eye(2).unsqueeze(0),
-        )
+def test_invertible_covariance_mask_rejects_invalid_dtype() -> None:
     with pytest.raises(TypeError, match="covariances_px"):
-        culling.indices_with_invertible_covariances(
-            torch.zeros(1, dtype=torch.int64),
+        make_culling().invertible_covariance_mask(
             torch.eye(2, dtype=torch.int64).unsqueeze(0),
         )
 
 
-def test_indices_covering_tiles_preserves_indices_with_non_empty_coverage() -> None:
+def test_tile_coverage_mask_selects_non_empty_coverage() -> None:
     gaussian_indices = torch.tensor([2, 5, 9, 12])
     tile_coordinates_by_splat = [
         torch.tensor([[0, 0], [1, 0]]),
@@ -127,17 +99,18 @@ def test_indices_covering_tiles_preserves_indices_with_non_empty_coverage() -> N
         torch.empty((0, 2), dtype=torch.int64),
     ]
 
-    surviving_indices = make_culling().indices_covering_tiles(
+    mask = make_culling().tile_coverage_mask(
         gaussian_indices,
         tile_coordinates_by_splat,
     )
 
-    torch.testing.assert_close(surviving_indices, torch.tensor([2, 9]))
+    assert mask.dtype == torch.bool
+    torch.testing.assert_close(mask, torch.tensor([True, False, True, False]))
 
 
-def test_indices_covering_tiles_rejects_mismatched_batch_size() -> None:
+def test_tile_coverage_mask_rejects_mismatched_batch_size() -> None:
     with pytest.raises(ValueError, match="same batch size"):
-        make_culling().indices_covering_tiles(
+        make_culling().tile_coverage_mask(
             torch.tensor([1, 2]),
             [torch.tensor([[0, 0]])],
         )
@@ -151,32 +124,32 @@ def test_indices_covering_tiles_rejects_mismatched_batch_size() -> None:
         ([torch.ones(2, dtype=torch.int64)], ValueError, "shape \\(K, 2\\)"),
     ],
 )
-def test_indices_covering_tiles_rejects_invalid_tile_collections(
+def test_tile_coverage_mask_rejects_invalid_tile_collections(
     tile_coordinates_by_splat: object,
     error: type[Exception],
     message: str,
 ) -> None:
     with pytest.raises(error, match=message):
-        make_culling().indices_covering_tiles(
+        make_culling().tile_coverage_mask(
             torch.tensor([1]),
             tile_coordinates_by_splat,  # type: ignore[arg-type]
         )
 
 
-def test_indices_covering_tiles_rejects_invalid_indices() -> None:
+def test_tile_coverage_mask_rejects_invalid_indices() -> None:
     culling = make_culling()
 
     with pytest.raises(TypeError, match="gaussian_indices"):
-        culling.indices_covering_tiles(torch.ones(1), [])
+        culling.tile_coverage_mask(torch.ones(1), [])
     with pytest.raises(ValueError, match="gaussian_indices shape"):
-        culling.indices_covering_tiles(
+        culling.tile_coverage_mask(
             torch.ones((1, 1), dtype=torch.int64),
             [torch.tensor([[0, 0]])],
         )
 
 
 @pytest.mark.parametrize("epsilon", [-1.0, float("inf"), float("nan")])
-def test_indices_with_invertible_covariances_rejects_invalid_epsilon(
+def test_invertible_covariance_mask_rejects_invalid_epsilon(
     epsilon: float,
 ) -> None:
     with pytest.raises(ValueError, match="determinant_epsilon"):
@@ -208,6 +181,7 @@ def test_renderer_config_exposes_projection_stability_controls() -> None:
     assert config.guard_band_factor == 1.3
     assert config.minimum_variance_px == 0.3
     assert config.determinant_epsilon == 1e-8
+    assert config.tile_size == 16
 
 
 @pytest.mark.parametrize("epsilon", [-1.0, float("inf"), float("nan")])
@@ -226,3 +200,15 @@ def test_renderer_config_rejects_invalid_guard_band_factor(factor: float) -> Non
 def test_renderer_config_rejects_invalid_minimum_variance(variance: float) -> None:
     with pytest.raises(ValueError, match="minimum_variance_px"):
         RendererConfig(minimum_variance_px=variance)
+
+
+@pytest.mark.parametrize("tile_size", [0, -1])
+def test_renderer_config_rejects_non_positive_tile_size(tile_size: int) -> None:
+    with pytest.raises(ValueError, match="tile_size"):
+        RendererConfig(tile_size=tile_size)
+
+
+@pytest.mark.parametrize("tile_size", [16.0, True])
+def test_renderer_config_rejects_non_integer_tile_size(tile_size: object) -> None:
+    with pytest.raises(TypeError, match="tile_size"):
+        RendererConfig(tile_size=tile_size)  # type: ignore[arg-type]

@@ -15,12 +15,14 @@ class RendererConfig:
             diagonals to guarantee a minimum pixel-space footprint.
         determinant_epsilon: Smallest accepted projected covariance
             determinant before conic inversion.
+        tile_size: Width and height of each square rasterization tile in pixels.
     """
 
     near_camera_threshold: float = 0.2
     guard_band_factor: float = 1.3
     minimum_variance_px: float = 0.3
     determinant_epsilon: float = 1e-8
+    tile_size: int = 16
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.near_camera_threshold):
@@ -39,3 +41,7 @@ class RendererConfig:
             raise ValueError("determinant_epsilon must be finite")
         if self.determinant_epsilon < 0.0:
             raise ValueError("determinant_epsilon must be non-negative")
+        if type(self.tile_size) is not int:
+            raise TypeError("tile_size must be an integer")
+        if self.tile_size <= 0:
+            raise ValueError("tile_size must be greater than zero")

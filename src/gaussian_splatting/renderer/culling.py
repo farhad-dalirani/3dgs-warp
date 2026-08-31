@@ -65,65 +65,45 @@ class Culling:
         depths_c = means_c[:, 2]
         return torch.where(depths_c > self.near_camera_threshold)[0]
 
-    def indices_with_invertible_covariances(
+    def invertible_covariance_mask(
         self,
-        gaussian_indices: torch.Tensor,
         covariances_px: torch.Tensor,
     ) -> torch.Tensor:
-        """Return original indices whose projected covariances are invertible.
+        """Return a mask selecting finite, invertible projected covariances.
 
         Args:
-            gaussian_indices: Indices into the original, unfiltered Gaussian
-                batch, with shape ``(N,)`` and dtype ``torch.int64``. Entry
-                ``gaussian_indices[i]`` identifies the Gaussian represented by
-                ``covariances_px[i]``. This can be the output of an earlier
-                culling stage such as ``indices_beyond_near_plane``.
-            covariances_px: Pixel-space covariance matrices corresponding
-                one-to-one with ``gaussian_indices``, with shape ``(N, 2, 2)``.
+            covariances_px: Pixel-space covariance matrices with shape
+                ``(N, 2, 2)``.
+
         Returns:
-            The subset of ``gaussian_indices`` with finite determinants strictly
-            greater than the configured ``determinant_epsilon``, preserving
-            input order.
+            Boolean mask with shape ``(N,)``. An entry is true when the
+            corresponding covariance has a finite determinant strictly greater
+            than the configured ``determinant_epsilon``.
 
         Raises:
-            TypeError: If indices are not ``torch.int64`` or covariances are not
-                floating point.
-            ValueError: If input shapes, batch sizes, or devices do not match.
+            TypeError: If ``covariances_px`` is not floating point.
+            ValueError: If ``covariances_px`` does not have shape
+                ``(N, 2, 2)``.
         """
-        if gaussian_indices.dtype != torch.int64:
-            raise TypeError("gaussian_indices must have dtype torch.int64")
         if not torch.is_floating_point(covariances_px):
             raise TypeError("covariances_px must have a floating-point dtype")
-        if gaussian_indices.ndim != 1:
-            raise ValueError(
-                "Expected gaussian_indices shape (N,), received "
-                f"{tuple(gaussian_indices.shape)}"
-            )
         if covariances_px.ndim != 3 or covariances_px.shape[1:] != (2, 2):
             raise ValueError(
                 "Expected covariances_px shape (N, 2, 2), received "
                 f"{tuple(covariances_px.shape)}"
             )
-        if gaussian_indices.shape[0] != covariances_px.shape[0]:
-            raise ValueError(
-                "Indices and covariances must have the same batch size; received "
-                f"{gaussian_indices.shape[0]} and {covariances_px.shape[0]}"
-            )
-        if gaussian_indices.device != covariances_px.device:
-            raise ValueError("Indices and covariances must use the same device")
         determinants = (
             covariances_px[:, 0, 0] * covariances_px[:, 1, 1]
             - covariances_px[:, 0, 1] * covariances_px[:, 1, 0]
         )
-        valid = torch.isfinite(determinants) & (determinants > self.determinant_epsilon)
-        return gaussian_indices[valid]
+        return torch.isfinite(determinants) & (determinants > self.determinant_epsilon)
 
-    def indices_covering_tiles(
+    def tile_coverage_mask(
         self,
         gaussian_indices: torch.Tensor,
         tile_coordinates_by_splat: list[torch.Tensor],
     ) -> torch.Tensor:
-        """Return original indices of Gaussians covering at least one image tile.
+        """Return a mask selecting Gaussians that cover an image tile.
 
         Args:
             gaussian_indices: Indices into the original Gaussian batch, with
@@ -134,8 +114,8 @@ class Culling:
                 tensor means that the Gaussian covers no image tile.
 
         Returns:
-            The subset of ``gaussian_indices`` whose corresponding tile tensor
-            is non-empty, preserving input order.
+            Boolean mask with shape ``(N,)``. An entry is true when the
+            corresponding tile-coordinate tensor is non-empty.
 
         Raises:
             TypeError: If ``gaussian_indices`` or a tile-coordinate tensor does
@@ -178,4 +158,4 @@ class Culling:
 
             covers_tiles[index] = tile_coordinates.shape[0] > 0
 
-        return gaussian_indices[covers_tiles]
+        return covers_tiles
