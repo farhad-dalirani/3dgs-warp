@@ -117,3 +117,65 @@ class Culling:
         )
         valid = torch.isfinite(determinants) & (determinants > self.determinant_epsilon)
         return gaussian_indices[valid]
+
+    def indices_covering_tiles(
+        self,
+        gaussian_indices: torch.Tensor,
+        tile_coordinates_by_splat: list[torch.Tensor],
+    ) -> torch.Tensor:
+        """Return original indices of Gaussians covering at least one image tile.
+
+        Args:
+            gaussian_indices: Indices into the original Gaussian batch, with
+                shape ``(N,)`` and dtype ``torch.int64``.
+            tile_coordinates_by_splat: One tensor per indexed Gaussian. Each
+                tensor has shape ``(K, 2)`` and dtype ``torch.int64`` and stores
+                covered ``(tile_x, tile_y)`` coordinates. An empty ``(0, 2)``
+                tensor means that the Gaussian covers no image tile.
+
+        Returns:
+            The subset of ``gaussian_indices`` whose corresponding tile tensor
+            is non-empty, preserving input order.
+
+        Raises:
+            TypeError: If ``gaussian_indices`` or a tile-coordinate tensor does
+                not have dtype ``torch.int64``, or the tile collection is not a
+                list of tensors.
+            ValueError: If an input has an invalid shape, the list length does
+                not match the number of indices, or tensor devices differ.
+        """
+        if gaussian_indices.dtype != torch.int64:
+            raise TypeError("gaussian_indices must have dtype torch.int64")
+        if gaussian_indices.ndim != 1:
+            raise ValueError(
+                "Expected gaussian_indices shape (N,), received "
+                f"{tuple(gaussian_indices.shape)}"
+            )
+        if not isinstance(tile_coordinates_by_splat, list):
+            raise TypeError("tile_coordinates_by_splat must be a list of tensors")
+        if len(tile_coordinates_by_splat) != gaussian_indices.shape[0]:
+            raise ValueError(
+                "Indices and tile-coordinate tensors must have the same batch "
+                f"size; received {gaussian_indices.shape[0]} and "
+                f"{len(tile_coordinates_by_splat)}"
+            )
+
+        covers_tiles = torch.ones_like(gaussian_indices, dtype=torch.bool)
+        for index, tile_coordinates in enumerate(tile_coordinates_by_splat):
+            if not isinstance(tile_coordinates, torch.Tensor):
+                raise TypeError("tile_coordinates_by_splat must be a list of tensors")
+            if tile_coordinates.dtype != torch.int64:
+                raise TypeError("tile-coordinate tensors must have dtype torch.int64")
+            if tile_coordinates.ndim != 2 or tile_coordinates.shape[1] != 2:
+                raise ValueError(
+                    "Expected each tile-coordinate tensor to have shape (K, 2), "
+                    f"received {tuple(tile_coordinates.shape)}"
+                )
+            if tile_coordinates.device != gaussian_indices.device:
+                raise ValueError(
+                    "Indices and tile-coordinate tensors must use the same device"
+                )
+
+            covers_tiles[index] = tile_coordinates.shape[0] > 0
+
+        return gaussian_indices[covers_tiles]

@@ -118,6 +118,63 @@ def test_indices_with_invertible_covariances_rejects_invalid_dtypes() -> None:
         )
 
 
+def test_indices_covering_tiles_preserves_indices_with_non_empty_coverage() -> None:
+    gaussian_indices = torch.tensor([2, 5, 9, 12])
+    tile_coordinates_by_splat = [
+        torch.tensor([[0, 0], [1, 0]]),
+        torch.empty((0, 2), dtype=torch.int64),
+        torch.tensor([[3, 2]]),
+        torch.empty((0, 2), dtype=torch.int64),
+    ]
+
+    surviving_indices = make_culling().indices_covering_tiles(
+        gaussian_indices,
+        tile_coordinates_by_splat,
+    )
+
+    torch.testing.assert_close(surviving_indices, torch.tensor([2, 9]))
+
+
+def test_indices_covering_tiles_rejects_mismatched_batch_size() -> None:
+    with pytest.raises(ValueError, match="same batch size"):
+        make_culling().indices_covering_tiles(
+            torch.tensor([1, 2]),
+            [torch.tensor([[0, 0]])],
+        )
+
+
+@pytest.mark.parametrize(
+    ("tile_coordinates_by_splat", "error", "message"),
+    [
+        ((torch.tensor([[0, 0]]),), TypeError, "list of tensors"),
+        ([torch.ones((1, 2))], TypeError, "torch.int64"),
+        ([torch.ones(2, dtype=torch.int64)], ValueError, "shape \\(K, 2\\)"),
+    ],
+)
+def test_indices_covering_tiles_rejects_invalid_tile_collections(
+    tile_coordinates_by_splat: object,
+    error: type[Exception],
+    message: str,
+) -> None:
+    with pytest.raises(error, match=message):
+        make_culling().indices_covering_tiles(
+            torch.tensor([1]),
+            tile_coordinates_by_splat,  # type: ignore[arg-type]
+        )
+
+
+def test_indices_covering_tiles_rejects_invalid_indices() -> None:
+    culling = make_culling()
+
+    with pytest.raises(TypeError, match="gaussian_indices"):
+        culling.indices_covering_tiles(torch.ones(1), [])
+    with pytest.raises(ValueError, match="gaussian_indices shape"):
+        culling.indices_covering_tiles(
+            torch.ones((1, 1), dtype=torch.int64),
+            [torch.tensor([[0, 0]])],
+        )
+
+
 @pytest.mark.parametrize("epsilon", [-1.0, float("inf"), float("nan")])
 def test_indices_with_invertible_covariances_rejects_invalid_epsilon(
     epsilon: float,
