@@ -500,3 +500,88 @@ def prepare_splat_tile_coverage(
         tile_size=tile_size,
     )
     return splat_radii, bounding_boxes, covered_tiles
+
+
+def gaussian_indices_by_tile(
+    gaussian_indices: torch.Tensor,
+    tile_coordinates_by_splat: list[torch.Tensor],
+    tile_count_x: int,
+    tile_count_y: int,
+) -> list[torch.Tensor]:
+    """Group Gaussian indices by linear image-tile ID.
+
+    Two-dimensional tile coordinates are converted to row-major tile IDs with
+    ``tile_id = tile_y * tile_count_x + tile_x``. Consequently, the returned
+    list index is the tile ID and its tensor contains the Gaussians overlapping
+    that tile.
+
+    Args:
+        gaussian_indices: Original Gaussian indices with shape ``(N,)`` and
+            dtype ``torch.int64``.
+        tile_coordinates_by_splat: One ``(K, 2)`` integer tensor per Gaussian,
+            containing covered ``(tile_x, tile_y)`` coordinates.
+        tile_count_x: Number of tile columns in the image.
+        tile_count_y: Number of tile rows in the image.
+
+    Returns:
+        A list of ``tile_count_x * tile_count_y`` tensors. Entry ``tile_id``
+        contains the Gaussian indices covering that tile and has shape ``(M,)``.
+        A tile with no overlapping Gaussians has shape ``(0,)``.
+
+    Raises:
+        TypeError: If indices or tile coordinates are not ``torch.int64``, the
+            tile collection is not a list of tensors, or a tile count is not an
+            integer.
+        ValueError: If an input shape or batch size is invalid, a tile count is
+            not positive, tensor devices differ, or a coordinate lies outside
+            the tile grid.
+    """
+    if gaussian_indices.dtype != torch.int64:
+        raise TypeError("gaussian_indices must have dtype torch.int64")
+    if gaussian_indices.ndim != 1:
+        raise ValueError(
+            "Expected gaussian_indices shape (N,), received "
+            f"{tuple(gaussian_indices.shape)}"
+        )
+    if not isinstance(tile_coordinates_by_splat, list):
+        raise TypeError("tile_coordinates_by_splat must be a list of tensors")
+    if len(tile_coordinates_by_splat) != gaussian_indices.shape[0]:
+        raise ValueError(
+            "Indices and tile-coordinate tensors must have the same batch size; "
+            f"received {gaussian_indices.shape[0]} and "
+            f"{len(tile_coordinates_by_splat)}"
+        )
+    if type(tile_count_x) is not int or type(tile_count_y) is not int:
+        raise TypeError("tile_count_x and tile_count_y must be integers")
+    if tile_count_x <= 0 or tile_count_y <= 0:
+        raise ValueError("tile_count_x and tile_count_y must be greater than zero")
+
+    indices_by_tile: list[list[int]] = [[] for _ in range(tile_count_x * tile_count_y)]
+    for gaussian_index, tile_coordinates in zip(
+        gaussian_indices, tile_coordinates_by_splat, strict=True
+    ):
+        if not isinstance(tile_coordinates, torch.Tensor):
+            raise TypeError("tile_coordinates_by_splat must be a list of tensors")
+        if tile_coordinates.dtype != torch.int64:
+            raise TypeError("tile-coordinate tensors must have dtype torch.int64")
+        if tile_coordinates.ndim != 2 or tile_coordinates.shape[1] != 2:
+            raise ValueError(
+                "Expected each tile-coordinate tensor to have shape (K, 2), "
+                f"received {tuple(tile_coordinates.shape)}"
+            )
+        if tile_coordinates.device != gaussian_indices.device:
+            raise ValueError(
+                "Gaussian indices and tile-coordinate tensors must use the same device"
+            )
+
+        for tile_x, tile_y in tile_coordinates:
+            x = tile_x.item()
+            y = tile_y.item()
+            if x < 0 or x >= tile_count_x or y < 0 or y >= tile_count_y:
+                raise ValueError(
+                    f"Tile coordinate ({x}, {y}) lies outside the tile grid"
+                )
+            tile_id = y * tile_count_x + x
+            indices_by_tile[tile_id].append(gaussian_index.item())
+
+    return [gaussian_indices.new_tensor(indices) for indices in indices_by_tile]

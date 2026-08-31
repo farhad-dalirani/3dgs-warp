@@ -3,6 +3,7 @@ import torch
 
 from gaussian_splatting.data import Camera
 from gaussian_splatting.renderer.projections import (
+    gaussian_indices_by_tile,
     largest_eigenvalues_2d,
     prepare_splat_tile_coverage,
     project_gaussian_covariances_camera_to_pixels,
@@ -163,6 +164,47 @@ def test_splat_tile_coordinates_rejects_non_positive_sizes(
     with pytest.raises(ValueError, match=message):
         splat_tile_coordinates(
             torch.ones((1, 4, 2)), image_width, image_height, tile_size
+        )
+
+
+def test_gaussian_indices_by_tile_uses_row_major_linear_tile_ids() -> None:
+    indices_by_tile = gaussian_indices_by_tile(
+        gaussian_indices=torch.tensor([5, 9, 12]),
+        tile_coordinates_by_splat=[
+            torch.tensor([[0, 0], [1, 0]]),
+            torch.empty((0, 2), dtype=torch.int64),
+            torch.tensor([[1, 0], [2, 1]]),
+        ],
+        tile_count_x=3,
+        tile_count_y=2,
+    )
+
+    assert len(indices_by_tile) == 6
+    torch.testing.assert_close(indices_by_tile[0], torch.tensor([5]))
+    torch.testing.assert_close(indices_by_tile[1], torch.tensor([5, 12]))
+    assert indices_by_tile[2].shape == (0,)
+    assert indices_by_tile[3].shape == (0,)
+    assert indices_by_tile[4].shape == (0,)
+    torch.testing.assert_close(indices_by_tile[5], torch.tensor([12]))
+
+
+def test_gaussian_indices_by_tile_rejects_out_of_bounds_coordinates() -> None:
+    with pytest.raises(ValueError, match="outside the tile grid"):
+        gaussian_indices_by_tile(
+            gaussian_indices=torch.tensor([4]),
+            tile_coordinates_by_splat=[torch.tensor([[2, 0]])],
+            tile_count_x=2,
+            tile_count_y=2,
+        )
+
+
+def test_gaussian_indices_by_tile_rejects_mismatched_batch_size() -> None:
+    with pytest.raises(ValueError, match="same batch size"):
+        gaussian_indices_by_tile(
+            gaussian_indices=torch.tensor([4, 7]),
+            tile_coordinates_by_splat=[torch.tensor([[0, 0]])],
+            tile_count_x=2,
+            tile_count_y=2,
         )
 
 
