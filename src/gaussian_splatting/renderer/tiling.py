@@ -13,7 +13,31 @@ def splat_tile_coordinates(
     image_height: int,
     tile_size: int = 16,
 ) -> list[torch.Tensor]:
-    """Return the image tiles overlapped by each splat bounding box."""
+    """Find the image tiles overlapped by each splat bounding box.
+
+    Bounding boxes are clipped to the image's tile grid. Tiles are enumerated
+    in row-major order, with coordinates stored as ``(tile_x, tile_y)``. A
+    splat whose bounding box is completely outside the image contributes an
+    empty tensor.
+
+    Args:
+        bounding_boxes: Pixel-space bounding-box corners with shape
+            ``(N, 4, 2)``.
+        image_width: Image width in pixels.
+        image_height: Image height in pixels.
+        tile_size: Width and height of each square tile in pixels.
+
+    Returns:
+        One ``torch.int64`` tensor per splat. Each tensor has shape ``(K, 2)``
+        and contains the covered ``(tile_x, tile_y)`` coordinates on the same
+        device as ``bounding_boxes``. ``K`` may differ between splats and may
+        be zero.
+
+    Raises:
+        TypeError: If an image dimension or ``tile_size`` is not an integer.
+        ValueError: If ``bounding_boxes`` has an invalid shape, or an image
+            dimension or ``tile_size`` is not positive.
+    """
     if bounding_boxes.ndim != 3 or bounding_boxes.shape[1:] != (4, 2):
         raise ValueError(
             "Expected bounding_boxes shape (N, 4, 2), received "
@@ -54,7 +78,28 @@ def prepare_splat_tile_coverage(
     image_height: int,
     tile_size: int = 16,
 ) -> tuple[torch.Tensor, torch.Tensor, list[torch.Tensor]]:
-    """Calculate three-sigma radii, bounding boxes, and covered image tiles."""
+    """Prepare the screen-space footprint and tile coverage of each splat.
+
+    Args:
+        means_px: Pixel-space Gaussian centers with shape ``(N, 2)``.
+        largest_eigenvalues: Largest eigenvalue of each projected covariance,
+            with shape ``(N,)``. Each value is the variance along the splat's
+            major axis.
+        image_width: Image width in pixels.
+        image_height: Image height in pixels.
+        tile_size: Width and height of each square tile in pixels.
+
+    Returns:
+        A tuple containing the integer-valued three-sigma radii with shape
+        ``(N,)``, bounding-box corners with shape ``(N, 4, 2)``, and one
+        ``(K, 2)`` covered-tile coordinate tensor per splat.
+
+    Raises:
+        TypeError: If an image dimension or ``tile_size`` is not an integer.
+        ValueError: If an input has an invalid shape or incompatible batch
+            size, tensor device, or tensor dtype; or if an image dimension or
+            ``tile_size`` is not positive.
+    """
     three_sigma_radii = three_sigma_splat_radii_2d(largest_eigenvalues)
     bounding_boxes = splat_bounding_boxes(means_px, three_sigma_radii)
     covered_tiles = splat_tile_coordinates(
@@ -72,7 +117,36 @@ def gaussian_indices_by_tile(
     tile_count_x: int,
     tile_count_y: int,
 ) -> list[torch.Tensor]:
-    """Group Gaussian indices by row-major linear image-tile ID."""
+    """Group global Gaussian IDs by row-major linear image-tile ID.
+
+    Each Gaussian ID is inserted once into every tile covered by its splat.
+    The output list position is the linear tile ID
+    ``tile_y * tile_count_x + tile_x``. Empty tiles are retained as empty
+    tensors so list positions always correspond directly to tile IDs.
+
+    Args:
+        gaussian_indices: Global Gaussian IDs with shape ``(N,)`` and dtype
+            ``torch.int64``.
+        tile_coordinates_by_splat: One ``(K, 2)`` integer tensor per Gaussian,
+            containing its covered ``(tile_x, tile_y)`` coordinates. ``K`` may
+            differ between Gaussians and may be zero.
+        tile_count_x: Number of tile columns in the image.
+        tile_count_y: Number of tile rows in the image.
+
+    Returns:
+        A list of ``tile_count_x * tile_count_y`` tensors. Entry ``tile_id``
+        contains the global IDs of all Gaussians overlapping that tile. Every
+        tensor has dtype ``torch.int64`` and uses the same device as
+        ``gaussian_indices``.
+
+    Raises:
+        TypeError: If IDs or coordinates do not have dtype ``torch.int64``,
+            the coordinate collection is not a list of tensors, or a tile
+            count is not an integer.
+        ValueError: If an input has an invalid shape or batch size, a tile
+            count is not positive, devices differ, or a coordinate lies
+            outside the tile grid.
+    """
     if gaussian_indices.dtype != torch.int64:
         raise TypeError("gaussian_indices must have dtype torch.int64")
     if gaussian_indices.ndim != 1:
@@ -129,9 +203,31 @@ def tile_gaussian_pairs(
 ) -> torch.Tensor:
     """Flatten per-tile Gaussian IDs into contiguous ``(tile_id, gaussian_id)`` pairs.
 
-    The input list index is interpreted as the row-major tile ID. The returned
-    rows remain grouped by tile, which makes them suitable for the paper's
-    subsequent depth-key construction and sorting stage.
+    The input list index is interpreted as the row-major tile ID. Each Gaussian
+    is duplicated once for every tile it overlaps, matching the duplication
+    stage of tile-based Gaussian rasterization. Rows remain grouped by tile and
+    preserve the Gaussian ordering within each input tensor, making them ready
+    for subsequent depth-key construction and sorting.
+
+    Empty tiles contribute no rows but do not change the IDs of later tiles. If
+    every tile is empty, the result has shape ``(0, 2)``. An empty input list
+    also returns shape ``(0, 2)`` on the CPU because no source device exists.
+
+    Args:
+        gaussian_indices_per_tile: One one-dimensional ``torch.int64`` tensor
+            per tile. List position ``t`` is tile ID ``t``, and the tensor
+            contains the global IDs of Gaussians overlapping that tile.
+
+    Returns:
+        A contiguous ``torch.int64`` tensor with shape ``(M, 2)``, where ``M``
+        is the total number of Gaussian-tile overlaps. Column zero contains
+        tile IDs and column one contains global Gaussian IDs. The result uses
+        the same device as the input tensors when the list is non-empty.
+
+    Raises:
+        TypeError: If the input is not a list of ``torch.int64`` tensors.
+        ValueError: If a tensor is not one-dimensional or input tensors use
+            different devices.
     """
     if not isinstance(gaussian_indices_per_tile, list):
         raise TypeError("gaussian_indices_per_tile must be a list of tensors")
