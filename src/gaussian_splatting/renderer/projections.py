@@ -325,7 +325,7 @@ def largest_eigenvalues_2d(covariances_px: torch.Tensor) -> torch.Tensor:
     return torch.linalg.eigvalsh(covariances_px)[..., -1]
 
 
-def splat_radii_2d(largest_eigenvalue: torch.Tensor) -> torch.Tensor:
+def three_sigma_splat_radii_2d(largest_eigenvalue: torch.Tensor) -> torch.Tensor:
     """Calculate integer three-standard-deviation radii for 2D splats.
 
     Args:
@@ -468,9 +468,9 @@ def prepare_splat_tile_coverage(
 ) -> tuple[torch.Tensor, torch.Tensor, list[torch.Tensor]]:
     """Calculate splat radii, bounding boxes, and covered image tiles.
 
-    This composes :func:`splat_radii_2d`, :func:`splat_bounding_boxes`, and
-    :func:`splat_tile_coordinates` into the tile-coverage stage used before
-    rasterization.
+    This composes :func:`three_sigma_splat_radii_2d`,
+    :func:`splat_bounding_boxes`, and :func:`splat_tile_coordinates` into the
+    tile-coverage stage used before rasterization.
 
     Args:
         means_px: Pixel-space splat centers with shape ``(N, 2)``.
@@ -492,15 +492,15 @@ def prepare_splat_tile_coverage(
         ValueError: If an input has an invalid shape or value, the splat batch
             sizes differ, or tensor inputs do not share a device and dtype.
     """
-    splat_radii = splat_radii_2d(largest_eigenvalues)
-    bounding_boxes = splat_bounding_boxes(means_px, splat_radii)
+    three_sigma_radii = three_sigma_splat_radii_2d(largest_eigenvalues)
+    bounding_boxes = splat_bounding_boxes(means_px, three_sigma_radii)
     covered_tiles = splat_tile_coordinates(
         bounding_boxes=bounding_boxes,
         image_width=image_width,
         image_height=image_height,
         tile_size=tile_size,
     )
-    return splat_radii, bounding_boxes, covered_tiles
+    return three_sigma_radii, bounding_boxes, covered_tiles
 
 
 def gaussian_indices_by_tile(

@@ -121,7 +121,7 @@ class Renderer:
 
         # Calculate each splat's screen bounds and covered image tiles.
         largest_eigenvalues = largest_eigenvalues_2d(visible_covariances_px)
-        splat_radii, bounding_boxes, covered_tiles = prepare_splat_tile_coverage(
+        three_sigma_radii, bounding_boxes, covered_tiles = prepare_splat_tile_coverage(
             means_px=visible_means_px,
             largest_eigenvalues=largest_eigenvalues,
             image_width=camera.width,
@@ -139,7 +139,7 @@ class Renderer:
             visible_means_px,
             visible_depths_c,
             visible_covariances_px,
-            splat_radii,
+            three_sigma_radii,
             bounding_boxes,
         ) = select_aligned(
             tile_coverage_mask,
@@ -147,7 +147,7 @@ class Renderer:
             visible_means_px,
             visible_depths_c,
             visible_covariances_px,
-            splat_radii,
+            three_sigma_radii,
             bounding_boxes,
         )
         covered_tiles = select_aligned_list(tile_coverage_mask, covered_tiles)
