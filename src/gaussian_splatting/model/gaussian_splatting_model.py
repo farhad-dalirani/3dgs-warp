@@ -91,6 +91,15 @@ class GaussianSplattingModel(nn.Module):
         return nn.Parameter(log_scales)
 
     @property
+    def means_w(self) -> torch.Tensor:
+        """Return Gaussian means in world coordinates with shape ``(N, 3)``.
+
+        This property returns the trainable ``means`` parameter directly,
+        without making a copy, so gradients propagate to the model positions.
+        """
+        return self.means
+
+    @property
     def num_gaussians(self) -> int:
         """Return the current number of Gaussian primitives."""
         return self.means.shape[0]
@@ -116,12 +125,21 @@ class GaussianSplattingModel(nn.Module):
         return torch.exp(self.log_scales)
 
     @property
-    def covariances(self) -> torch.Tensor:
-        """Return 3D covariance matrices with shape ``(N, 3, 3)``."""
+    def covariances_w(self) -> torch.Tensor:
+        """Return world-space covariance matrices with shape ``(N, 3, 3)``.
+
+        The matrices are derived from the trainable log-scales and
+        quaternions, so gradients propagate to both parameters.
+        """
         return build_covariance_from_parameters(
             log_scales=self.log_scales,
             qvec=self.quaternions,
         )
+
+    @property
+    def covariances(self) -> torch.Tensor:
+        """Return world-space covariances as an alias for ``covariances_w``."""
+        return self.covariances_w
 
     @property
     def appearance_parameters(self) -> dict[str, nn.Parameter]:

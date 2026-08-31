@@ -34,6 +34,19 @@ def test_initializes_trainable_gaussian_parameters() -> None:
     torch.testing.assert_close(model.opacities, torch.full((2, 1), 0.1))
 
 
+def test_means_w_returns_world_space_parameter_with_gradient_connection() -> None:
+    xyz = torch.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    model = GaussianSplattingModel((xyz, torch.full((2, 3), 0.5)))
+
+    means_w = model.means_w
+    means_w.sum().backward()
+
+    assert means_w is model.means
+    assert means_w.shape == (2, 3)
+    torch.testing.assert_close(means_w, xyz)
+    torch.testing.assert_close(model.means.grad, torch.ones_like(xyz))
+
+
 def test_opacities_are_constrained_and_differentiable() -> None:
     model = GaussianSplattingModel((torch.ones((2, 3)), torch.full((2, 3), 0.5)))
 
@@ -109,6 +122,20 @@ def test_covariances_have_expected_shape_and_are_differentiable() -> None:
     assert model.covariances.shape == (2, 3, 3)
     assert model.log_scales.grad is not None
     assert model.quaternions.grad is not None
+
+
+def test_covariances_w_returns_world_space_covariances() -> None:
+    model = GaussianSplattingModel(
+        (
+            torch.tensor([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+            torch.full((2, 3), 0.5),
+        )
+    )
+
+    covariances_w = model.covariances_w
+
+    assert covariances_w.shape == (2, 3, 3)
+    torch.testing.assert_close(model.covariances, covariances_w)
 
 
 def test_evaluate_colors_returns_direct_rgb_with_gradient_connection() -> None:
