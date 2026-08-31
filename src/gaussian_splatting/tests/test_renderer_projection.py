@@ -19,6 +19,7 @@ from gaussian_splatting.renderer.tiling import (
     gaussian_indices_by_tile,
     prepare_splat_tile_coverage,
     splat_tile_coordinates,
+    tile_gaussian_pairs,
 )
 
 
@@ -210,6 +211,34 @@ def test_gaussian_indices_by_tile_rejects_mismatched_batch_size() -> None:
             tile_count_x=2,
             tile_count_y=2,
         )
+
+
+def test_tile_gaussian_pairs_flattens_indices_in_tile_order() -> None:
+    pairs = tile_gaussian_pairs(
+        [
+            torch.tensor([5]),
+            torch.tensor([5, 12]),
+            torch.empty((0,), dtype=torch.int64),
+            torch.tensor([9]),
+        ]
+    )
+
+    torch.testing.assert_close(
+        pairs,
+        torch.tensor([[0, 5], [1, 5], [1, 12], [3, 9]]),
+    )
+
+
+def test_tile_gaussian_pairs_handles_no_overlaps() -> None:
+    pairs = tile_gaussian_pairs(
+        [
+            torch.empty((0,), dtype=torch.int64),
+            torch.empty((0,), dtype=torch.int64),
+        ]
+    )
+
+    assert pairs.shape == (0, 2)
+    assert pairs.dtype == torch.int64
 
 
 def test_prepare_splat_tile_coverage_composes_coverage_stages() -> None:

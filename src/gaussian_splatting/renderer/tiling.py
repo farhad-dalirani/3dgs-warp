@@ -122,3 +122,44 @@ def gaussian_indices_by_tile(
             indices_by_tile[tile_id].append(gaussian_index.item())
 
     return [gaussian_indices.new_tensor(indices) for indices in indices_by_tile]
+
+
+def tile_gaussian_pairs(
+    gaussian_indices_per_tile: list[torch.Tensor],
+) -> torch.Tensor:
+    """Flatten per-tile Gaussian IDs into contiguous ``(tile_id, gaussian_id)`` pairs.
+
+    The input list index is interpreted as the row-major tile ID. The returned
+    rows remain grouped by tile, which makes them suitable for the paper's
+    subsequent depth-key construction and sorting stage.
+    """
+    if not isinstance(gaussian_indices_per_tile, list):
+        raise TypeError("gaussian_indices_per_tile must be a list of tensors")
+    if not gaussian_indices_per_tile:
+        return torch.empty((0, 2), dtype=torch.int64)
+
+    device = gaussian_indices_per_tile[0].device
+    for gaussian_indices in gaussian_indices_per_tile:
+        if not isinstance(gaussian_indices, torch.Tensor):
+            raise TypeError("gaussian_indices_per_tile must be a list of tensors")
+        if gaussian_indices.dtype != torch.int64:
+            raise TypeError("Gaussian-index tensors must have dtype torch.int64")
+        if gaussian_indices.ndim != 1:
+            raise ValueError(
+                "Expected each Gaussian-index tensor to have shape (N,), "
+                f"received {tuple(gaussian_indices.shape)}"
+            )
+        if gaussian_indices.device != device:
+            raise ValueError("Gaussian-index tensors must use the same device")
+
+    counts = torch.tensor(
+        [indices.numel() for indices in gaussian_indices_per_tile],
+        dtype=torch.int64,
+        device=device,
+    )
+    tile_ids = torch.repeat_interleave(
+        torch.arange(len(gaussian_indices_per_tile), device=device),
+        counts,
+    )
+    gaussian_ids = torch.cat(gaussian_indices_per_tile)
+    return torch.stack((tile_ids, gaussian_ids), dim=1)

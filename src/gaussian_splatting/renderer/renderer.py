@@ -12,6 +12,7 @@ from gaussian_splatting.renderer.projections import (
 from gaussian_splatting.renderer.tiling import (
     gaussian_indices_by_tile,
     prepare_splat_tile_coverage,
+    tile_gaussian_pairs,
 )
 
 
@@ -141,3 +142,6 @@ class Renderer:
             tile_count_x=tile_count_x,
             tile_count_y=tile_count_y,
         )
+
+        # Duplicate each global Gaussian ID once for every tile it overlaps.
+        _tile_gaussian_pairs = tile_gaussian_pairs(_gaussian_indices_per_tile)
