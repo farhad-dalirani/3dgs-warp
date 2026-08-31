@@ -347,3 +347,43 @@ def splat_radii_2d(largest_eigenvalue: torch.Tensor) -> torch.Tensor:
         )
 
     return torch.ceil(3.0 * torch.sqrt(largest_eigenvalue))
+
+
+def splat_bounding_boxes(
+    means_px: torch.Tensor,
+    splat_radii: torch.Tensor,
+) -> torch.Tensor:
+    """Return the four corners of each 2D splat's square bounding box.
+
+    Args:
+        means_px: Pixel-space splat centers with shape ``(N, 2)``.
+        splat_radii: Bounding radii in pixels with shape ``(N,)``.
+
+    Returns:
+        Bounding-box corners with shape ``(N, 4, 2)``, ordered as top-left,
+        top-right, bottom-left, and bottom-right.
+
+    Raises:
+        ValueError: If an input has an invalid shape, the batch sizes differ,
+            or the inputs do not share a device and dtype.
+    """
+    if means_px.ndim != 2 or means_px.shape[1] != 2:
+        raise ValueError(
+            f"Expected means_px shape (N, 2), received {tuple(means_px.shape)}"
+        )
+    if splat_radii.ndim != 1:
+        raise ValueError(
+            f"Expected splat_radii shape (N,), received {tuple(splat_radii.shape)}"
+        )
+    if means_px.shape[0] != splat_radii.shape[0]:
+        raise ValueError(
+            "Means and radii must have the same batch size; received "
+            f"{means_px.shape[0]} and {splat_radii.shape[0]}"
+        )
+    if means_px.device != splat_radii.device or means_px.dtype != splat_radii.dtype:
+        raise ValueError("means_px and splat_radii must use the same device and dtype")
+
+    corner_directions = means_px.new_tensor(
+        [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]]
+    )
+    return means_px[:, None, :] + splat_radii[:, None, None] * corner_directions

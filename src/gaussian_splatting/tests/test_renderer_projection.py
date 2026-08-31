@@ -8,6 +8,7 @@ from gaussian_splatting.renderer.projections import (
     project_gaussian_covariances_world_to_pixels,
     project_gaussian_means_camera_to_pixels,
     project_gaussian_means_world_to_pixels,
+    splat_bounding_boxes,
     splat_radii_2d,
     transform_gaussian_covariances_world_to_camera,
     transform_gaussian_means_world_to_camera,
@@ -56,6 +57,46 @@ def test_splat_radii_2d_rejects_invalid_shapes(
 ) -> None:
     with pytest.raises(ValueError, match=r"shape \(N,\)"):
         splat_radii_2d(largest_eigenvalue)
+
+
+def test_splat_bounding_boxes_returns_four_corners() -> None:
+    means_px = torch.tensor([[10.0, 20.0], [0.0, 5.0]])
+    splat_radii = torch.tensor([2.0, 1.0])
+
+    corners = splat_bounding_boxes(means_px, splat_radii)
+
+    expected = torch.tensor(
+        [
+            [[8.0, 18.0], [12.0, 18.0], [8.0, 22.0], [12.0, 22.0]],
+            [[-1.0, 4.0], [1.0, 4.0], [-1.0, 6.0], [1.0, 6.0]],
+        ]
+    )
+    torch.testing.assert_close(corners, expected)
+
+
+@pytest.mark.parametrize(
+    ("means_px", "splat_radii", "message"),
+    [
+        (torch.ones(2), torch.ones(1), "means_px shape"),
+        (torch.ones((1, 2)), torch.ones((1, 1)), "splat_radii shape"),
+        (torch.ones((2, 2)), torch.ones(1), "same batch size"),
+    ],
+)
+def test_splat_bounding_boxes_rejects_invalid_shapes(
+    means_px: torch.Tensor,
+    splat_radii: torch.Tensor,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        splat_bounding_boxes(means_px, splat_radii)
+
+
+def test_splat_bounding_boxes_rejects_mismatched_dtypes() -> None:
+    with pytest.raises(ValueError, match="same device and dtype"):
+        splat_bounding_boxes(
+            torch.ones((1, 2), dtype=torch.float32),
+            torch.ones(1, dtype=torch.float64),
+        )
 
 
 def make_camera() -> Camera:
