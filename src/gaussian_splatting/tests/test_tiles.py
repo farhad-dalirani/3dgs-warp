@@ -1,9 +1,11 @@
 import pytest
+import torch
 
 from gaussian_splatting.utils.tiles import (
     tile_coordinates_to_id,
     tile_grid_size,
     tile_id_to_coordinates,
+    tile_id_to_pixel_coordinates,
 )
 
 
@@ -52,6 +54,41 @@ def test_tile_coordinates_to_id_rejects_out_of_bounds_coordinates(
 def test_tile_id_to_coordinates_rejects_out_of_bounds_id(tile_id: int) -> None:
     with pytest.raises(ValueError, match="outside the tile grid"):
         tile_id_to_coordinates(tile_id, 3, 2)
+
+
+def test_tile_id_to_pixel_coordinates_returns_pixels_in_row_major_order() -> None:
+    pixels = tile_id_to_pixel_coordinates(
+        tile_id=1,
+        image_width=6,
+        image_height=4,
+        tile_size=2,
+    )
+
+    torch.testing.assert_close(
+        pixels,
+        torch.tensor([[2, 0], [3, 0], [2, 1], [3, 1]]),
+    )
+
+
+def test_tile_id_to_pixel_coordinates_clips_partial_boundary_tile() -> None:
+    pixels = tile_id_to_pixel_coordinates(
+        tile_id=3,
+        image_width=5,
+        image_height=3,
+        tile_size=2,
+    )
+
+    torch.testing.assert_close(pixels, torch.tensor([[0, 2], [1, 2]]))
+
+
+def test_tile_id_to_pixel_coordinates_rejects_out_of_bounds_id() -> None:
+    with pytest.raises(ValueError, match="outside the tile grid"):
+        tile_id_to_pixel_coordinates(
+            tile_id=6,
+            image_width=5,
+            image_height=3,
+            tile_size=2,
+        )
 
 
 @pytest.mark.parametrize("tile_count_x,tile_count_y", [(0, 2), (3, 0)])

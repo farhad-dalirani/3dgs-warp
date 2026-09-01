@@ -1,3 +1,6 @@
+import torch
+
+
 def tile_grid_size(
     image_width: int,
     image_height: int,
@@ -96,6 +99,61 @@ def tile_id_to_coordinates(
 
     tile_y, tile_x = divmod(tile_id, tile_count_x)
     return tile_x, tile_y
+
+
+def tile_id_to_pixel_coordinates(
+    tile_id: int,
+    image_width: int,
+    image_height: int,
+    tile_size: int,
+    device: torch.device | str | None = None,
+) -> torch.Tensor:
+    """Return all image-pixel coordinates contained in a tile.
+
+    Pixels are enumerated in row-major order and stored as ``(pixel_x,
+    pixel_y)``. Tiles on the right and bottom image boundaries are clipped to
+    the image, so they may contain fewer than ``tile_size**2`` pixels.
+
+    Args:
+        tile_id: Row-major linear tile ID.
+        image_width: Image width in pixels.
+        image_height: Image height in pixels.
+        tile_size: Width and height of each square tile in pixels.
+        device: Optional device for the returned tensor. Defaults to CPU.
+
+    Returns:
+        A ``torch.int64`` tensor with shape ``(P, 2)``, where ``P`` is the
+        number of image pixels in the tile. Column zero contains pixel x
+        coordinates and column one contains pixel y coordinates.
+
+    Raises:
+        TypeError: If ``tile_id``, an image dimension, or ``tile_size`` is not
+            an integer.
+        ValueError: If an image dimension or ``tile_size`` is not positive, or
+            ``tile_id`` lies outside the image's tile grid.
+    """
+    tile_count_x, tile_count_y = tile_grid_size(
+        image_width=image_width,
+        image_height=image_height,
+        tile_size=tile_size,
+    )
+    tile_x, tile_y = tile_id_to_coordinates(
+        tile_id=tile_id,
+        tile_count_x=tile_count_x,
+        tile_count_y=tile_count_y,
+    )
+
+    pixel_x_start = tile_x * tile_size
+    pixel_y_start = tile_y * tile_size
+    pixel_x_end = min(pixel_x_start + tile_size, image_width)
+    pixel_y_end = min(pixel_y_start + tile_size, image_height)
+
+    pixel_y, pixel_x = torch.meshgrid(
+        torch.arange(pixel_y_start, pixel_y_end, device=device),
+        torch.arange(pixel_x_start, pixel_x_end, device=device),
+        indexing="ij",
+    )
+    return torch.stack((pixel_x.flatten(), pixel_y.flatten()), dim=1)
 
 
 def _validate_tile_grid(tile_count_x: int, tile_count_y: int) -> None:
