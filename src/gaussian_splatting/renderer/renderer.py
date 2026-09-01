@@ -14,9 +14,8 @@ from gaussian_splatting.renderer.sorting import (
     tile_ranges_from_sorted_ids,
 )
 from gaussian_splatting.renderer.tiling import (
-    gaussian_indices_by_tile,
     prepare_splat_tile_coverage,
-    tile_gaussian_pairs,
+    tile_gaussian_pairs_from_coordinates,
 )
 
 
@@ -138,17 +137,14 @@ class Renderer:
         )
         covered_tiles = select_aligned_list(tile_coverage_mask, covered_tiles)
 
-        # Group global Gaussian IDs by row-major linear tile ID.
+        # Duplicate global Gaussian IDs for their covered tiles in flat tensors.
         tile_count_x, tile_count_y = camera.tile_grid_size(self.tile_size)
-        _gaussian_indices_per_tile = gaussian_indices_by_tile(
+        _tile_gaussian_pairs = tile_gaussian_pairs_from_coordinates(
             gaussian_indices=global_gaussian_indices,
             tile_coordinates_by_splat=covered_tiles,
             tile_count_x=tile_count_x,
             tile_count_y=tile_count_y,
         )
-
-        # Duplicate each global Gaussian ID once for every tile it overlaps.
-        _tile_gaussian_pairs = tile_gaussian_pairs(_gaussian_indices_per_tile)
 
         # Group pairs by tile and order each tile's Gaussians front to back.
         _sort_order = sort_gaussians_by_tile_and_depth(

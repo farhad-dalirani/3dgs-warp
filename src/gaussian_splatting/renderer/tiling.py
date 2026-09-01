@@ -4,7 +4,7 @@ from gaussian_splatting.renderer.footprints import (
     splat_bounding_boxes,
     three_sigma_splat_radii_2d,
 )
-from gaussian_splatting.utils.tiles import tile_coordinates_to_id, tile_grid_size
+from gaussian_splatting.utils.tiles import tile_grid_size
 
 
 def splat_tile_coordinates(
@@ -147,6 +147,54 @@ def gaussian_indices_by_tile(
             count is not positive, devices differ, or a coordinate lies
             outside the tile grid.
     """
+    pairs = tile_gaussian_pairs_from_coordinates(
+        gaussian_indices=gaussian_indices,
+        tile_coordinates_by_splat=tile_coordinates_by_splat,
+        tile_count_x=tile_count_x,
+        tile_count_y=tile_count_y,
+    )
+    tile_count = tile_count_x * tile_count_y
+    if pairs.shape[0] == 0:
+        return [gaussian_indices.new_empty((0,)) for _ in range(tile_count)]
+
+    order = torch.argsort(pairs[:, 0], stable=True)
+    sorted_pairs = pairs[order]
+    counts = torch.bincount(sorted_pairs[:, 0], minlength=tile_count)
+    return list(torch.split(sorted_pairs[:, 1], counts.cpu().tolist()))
+
+
+def tile_gaussian_pairs_from_coordinates(
+    gaussian_indices: torch.Tensor,
+    tile_coordinates_by_splat: list[torch.Tensor],
+    tile_count_x: int,
+    tile_count_y: int,
+) -> torch.Tensor:
+    """Create flat ``(tile_id, global_gaussian_id)`` overlap pairs.
+
+    Tile IDs and duplicated Gaussian IDs are calculated in batches. This avoids
+    scalar coordinate conversion, per-overlap ``.item()`` calls, and Python
+    list construction in the renderer's performance-sensitive path.
+
+    Args:
+        gaussian_indices: Global Gaussian IDs with shape ``(N,)`` and dtype
+            ``torch.int64``.
+        tile_coordinates_by_splat: One ``(K, 2)`` integer tensor per Gaussian,
+            containing covered ``(tile_x, tile_y)`` coordinates.
+        tile_count_x: Number of tile columns in the image.
+        tile_count_y: Number of tile rows in the image.
+
+    Returns:
+        An integer tensor with shape ``(M, 2)``, where ``M`` is the number of
+        Gaussian-tile overlaps. Columns contain tile IDs and global Gaussian
+        IDs. Rows initially follow Gaussian order and may be sorted later.
+
+    Raises:
+        TypeError: If IDs or coordinates do not have dtype ``torch.int64``,
+            the coordinate collection is invalid, or tile counts are not
+            integers.
+        ValueError: If shapes, batch sizes, devices, tile counts, or tile
+            coordinates are invalid.
+    """
     if gaussian_indices.dtype != torch.int64:
         raise TypeError("gaussian_indices must have dtype torch.int64")
     if gaussian_indices.ndim != 1:
@@ -167,10 +215,7 @@ def gaussian_indices_by_tile(
     if tile_count_x <= 0 or tile_count_y <= 0:
         raise ValueError("tile_count_x and tile_count_y must be greater than zero")
 
-    indices_by_tile: list[list[int]] = [[] for _ in range(tile_count_x * tile_count_y)]
-    for gaussian_index, tile_coordinates in zip(
-        gaussian_indices, tile_coordinates_by_splat, strict=True
-    ):
+    for tile_coordinates in tile_coordinates_by_splat:
         if not isinstance(tile_coordinates, torch.Tensor):
             raise TypeError("tile_coordinates_by_splat must be a list of tensors")
         if tile_coordinates.dtype != torch.int64:
@@ -185,17 +230,30 @@ def gaussian_indices_by_tile(
                 "Gaussian indices and tile-coordinate tensors must use the same device"
             )
 
-        for tile_x, tile_y in tile_coordinates:
-            x = tile_x.item()
-            y = tile_y.item()
-            if x < 0 or x >= tile_count_x or y < 0 or y >= tile_count_y:
-                raise ValueError(
-                    f"Tile coordinate ({x}, {y}) lies outside the tile grid"
-                )
-            tile_id = tile_coordinates_to_id(x, y, tile_count_x, tile_count_y)
-            indices_by_tile[tile_id].append(gaussian_index.item())
+    if not tile_coordinates_by_splat:
+        return gaussian_indices.new_empty((0, 2))
 
-    return [gaussian_indices.new_tensor(indices) for indices in indices_by_tile]
+    counts = torch.tensor(
+        [coordinates.shape[0] for coordinates in tile_coordinates_by_splat],
+        dtype=torch.int64,
+        device=gaussian_indices.device,
+    )
+    coordinates = torch.cat(tile_coordinates_by_splat, dim=0)
+    if coordinates.shape[0] == 0:
+        return gaussian_indices.new_empty((0, 2))
+
+    tile_x, tile_y = coordinates.unbind(dim=1)
+    if (
+        torch.any(tile_x < 0).item()
+        or torch.any(tile_x >= tile_count_x).item()
+        or torch.any(tile_y < 0).item()
+        or torch.any(tile_y >= tile_count_y).item()
+    ):
+        raise ValueError("A tile coordinate lies outside the tile grid")
+
+    tile_ids = tile_y * tile_count_x + tile_x
+    duplicated_gaussian_ids = torch.repeat_interleave(gaussian_indices, counts)
+    return torch.stack((tile_ids, duplicated_gaussian_ids), dim=1)
 
 
 def tile_gaussian_pairs(
