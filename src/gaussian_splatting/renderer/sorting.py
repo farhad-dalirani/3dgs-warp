@@ -1,6 +1,54 @@
 import torch
 
 
+def tile_ranges_from_sorted_ids(
+    sorted_tile_ids: torch.Tensor,
+    tile_count: int,
+) -> torch.Tensor:
+    """Build half-open ranges into a tile-sorted Gaussian array.
+
+    Args:
+        sorted_tile_ids: Nondecreasing tile IDs with shape ``(M,)`` and dtype
+            ``torch.int64``.
+        tile_count: Total number of tiles, including empty tiles.
+
+    Returns:
+        An integer tensor with shape ``(tile_count, 2)``. Row ``t`` contains
+        ``[start, end)`` indices into the corresponding sorted Gaussian array.
+        Empty tiles have ``start == end``.
+
+    Raises:
+        TypeError: If ``sorted_tile_ids`` is not ``torch.int64`` or
+            ``tile_count`` is not an integer.
+        ValueError: If an input shape or value is invalid, or tile IDs are not
+            sorted in nondecreasing order.
+    """
+    if sorted_tile_ids.dtype != torch.int64:
+        raise TypeError("sorted_tile_ids must have dtype torch.int64")
+    if type(tile_count) is not int:
+        raise TypeError("tile_count must be an integer")
+    if sorted_tile_ids.ndim != 1:
+        raise ValueError(
+            "Expected sorted_tile_ids shape (M,), received "
+            f"{tuple(sorted_tile_ids.shape)}"
+        )
+    if tile_count <= 0:
+        raise ValueError("tile_count must be greater than zero")
+    if sorted_tile_ids.numel() > 0:
+        if (
+            torch.any(sorted_tile_ids < 0).item()
+            or torch.any(sorted_tile_ids >= tile_count).item()
+        ):
+            raise ValueError("Tile IDs must lie inside the tile grid")
+        if torch.any(sorted_tile_ids[1:] < sorted_tile_ids[:-1]).item():
+            raise ValueError("sorted_tile_ids must be sorted in nondecreasing order")
+
+    counts = torch.bincount(sorted_tile_ids, minlength=tile_count)
+    ends = torch.cumsum(counts, dim=0)
+    starts = ends - counts
+    return torch.stack((starts, ends), dim=1)
+
+
 def sort_gaussians_by_tile_and_depth(
     tile_gaussian_pairs: torch.Tensor,
     gaussian_indices: torch.Tensor,

@@ -1,7 +1,36 @@
 import pytest
 import torch
 
-from gaussian_splatting.renderer.sorting import sort_gaussians_by_tile_and_depth
+from gaussian_splatting.renderer.sorting import (
+    sort_gaussians_by_tile_and_depth,
+    tile_ranges_from_sorted_ids,
+)
+
+
+def test_tile_ranges_include_empty_tiles() -> None:
+    ranges = tile_ranges_from_sorted_ids(
+        sorted_tile_ids=torch.tensor([0, 0, 2, 2, 2, 4]),
+        tile_count=5,
+    )
+
+    torch.testing.assert_close(
+        ranges,
+        torch.tensor([[0, 2], [2, 2], [2, 5], [5, 5], [5, 6]]),
+    )
+
+
+def test_tile_ranges_are_empty_when_there_are_no_gaussians() -> None:
+    ranges = tile_ranges_from_sorted_ids(
+        sorted_tile_ids=torch.empty((0,), dtype=torch.int64),
+        tile_count=3,
+    )
+
+    torch.testing.assert_close(ranges, torch.zeros((3, 2), dtype=torch.int64))
+
+
+def test_tile_ranges_reject_unsorted_ids() -> None:
+    with pytest.raises(ValueError, match="nondecreasing"):
+        tile_ranges_from_sorted_ids(torch.tensor([0, 2, 1]), tile_count=3)
 
 
 def test_sorts_by_tile_then_depth_using_global_gaussian_ids() -> None:

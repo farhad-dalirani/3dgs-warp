@@ -9,7 +9,10 @@ from gaussian_splatting.renderer.projections import (
     transform_gaussian_covariances_world_to_camera,
     transform_gaussian_means_world_to_camera,
 )
-from gaussian_splatting.renderer.sorting import sort_gaussians_by_tile_and_depth
+from gaussian_splatting.renderer.sorting import (
+    sort_gaussians_by_tile_and_depth,
+    tile_ranges_from_sorted_ids,
+)
 from gaussian_splatting.renderer.tiling import (
     gaussian_indices_by_tile,
     prepare_splat_tile_coverage,
@@ -156,4 +159,10 @@ class Renderer:
         _sorted_tile_gaussian_pairs = _tile_gaussian_pairs[_sort_order]
         _sorted_tile_ids, _sorted_gaussian_indices = _sorted_tile_gaussian_pairs.unbind(
             dim=1
+        )
+
+        # Store each tile's half-open range into the sorted Gaussian-ID array.
+        _tile_ranges = tile_ranges_from_sorted_ids(
+            sorted_tile_ids=_sorted_tile_ids,
+            tile_count=tile_count_x * tile_count_y,
         )
