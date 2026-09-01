@@ -43,6 +43,17 @@ def test_largest_eigenvalues_2d_accepts_single_covariance() -> None:
     torch.testing.assert_close(eigenvalue, torch.tensor(5.0))
 
 
+def test_largest_eigenvalues_2d_matches_symmetric_eigendecomposition() -> None:
+    generator = torch.Generator().manual_seed(7)
+    matrices = torch.randn((128, 2, 2), generator=generator)
+    covariances = matrices @ matrices.mT
+
+    eigenvalues = largest_eigenvalues_2d(covariances)
+
+    expected = torch.linalg.eigvalsh(covariances)[..., -1]
+    torch.testing.assert_close(eigenvalues, expected)
+
+
 @pytest.mark.parametrize(
     "covariances_px",
     [torch.ones(2), torch.ones((2, 3)), torch.ones((1, 3, 3))],

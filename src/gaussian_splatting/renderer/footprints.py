@@ -24,7 +24,17 @@ def largest_eigenvalues_2d(covariances_px: torch.Tensor) -> torch.Tensor:
             f"{tuple(covariances_px.shape)}"
         )
 
-    return torch.linalg.eigvalsh(covariances_px)[..., -1]
+    variance_x = covariances_px[..., 0, 0]
+    variance_y = covariances_px[..., 1, 1]
+    covariance_xy = covariances_px[..., 0, 1]
+
+    # Closed form for a symmetric 2x2 matrix. Besides requiring fewer
+    # operations
+    eigenvalue_gap = torch.hypot(
+        variance_x - variance_y,
+        2.0 * covariance_xy,
+    )
+    return 0.5 * (variance_x + variance_y + eigenvalue_gap)
 
 
 def three_sigma_splat_radii_2d(largest_eigenvalue: torch.Tensor) -> torch.Tensor:
