@@ -1,3 +1,5 @@
+import torch
+
 from gaussian_splatting.data.camera import Camera
 from gaussian_splatting.model.gaussian_splatting_model import GaussianSplattingModel
 from gaussian_splatting.renderer.alignment import select_aligned, select_aligned_list
@@ -162,3 +164,10 @@ class Renderer:
             sorted_tile_ids=_sorted_tile_ids,
             tile_count=tile_count_x * tile_count_y,
         )
+
+        # Gather projected centers in the same duplicated, front-to-back order.
+        _sorted_visible_indices = torch.searchsorted(
+            global_gaussian_indices,
+            _sorted_gaussian_indices.contiguous(),
+        )
+        _sorted_means_px = visible_means_px[_sorted_visible_indices]
