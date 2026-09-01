@@ -9,6 +9,7 @@ from gaussian_splatting.renderer.projections import (
     transform_gaussian_covariances_world_to_camera,
     transform_gaussian_means_world_to_camera,
 )
+from gaussian_splatting.renderer.sorting import sort_gaussians_by_tile_and_depth
 from gaussian_splatting.renderer.tiling import (
     gaussian_indices_by_tile,
     prepare_splat_tile_coverage,
@@ -145,3 +146,14 @@ class Renderer:
 
         # Duplicate each global Gaussian ID once for every tile it overlaps.
         _tile_gaussian_pairs = tile_gaussian_pairs(_gaussian_indices_per_tile)
+
+        # Group pairs by tile and order each tile's Gaussians front to back.
+        _sort_order = sort_gaussians_by_tile_and_depth(
+            tile_gaussian_pairs=_tile_gaussian_pairs,
+            gaussian_indices=global_gaussian_indices,
+            depths_c=visible_depths_c,
+        )
+        _sorted_tile_gaussian_pairs = _tile_gaussian_pairs[_sort_order]
+        _sorted_tile_ids, _sorted_gaussian_indices = _sorted_tile_gaussian_pairs.unbind(
+            dim=1
+        )

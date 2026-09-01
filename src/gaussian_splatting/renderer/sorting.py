@@ -1,0 +1,75 @@
+import torch
+
+
+def sort_gaussians_by_tile_and_depth(
+    tile_gaussian_pairs: torch.Tensor,
+    gaussian_indices: torch.Tensor,
+    depths_c: torch.Tensor,
+) -> torch.Tensor:
+    """Return the order that groups pairs by tile and increasing camera depth.
+
+    ``gaussian_indices`` and ``depths_c`` are aligned: row ``i`` gives the
+    global ID and camera-space depth of the same visible Gaussian. The global
+    IDs in ``tile_gaussian_pairs`` are mapped back to those rows before a
+    64-bit ``(tile_id, depth_bits)`` key is constructed.
+
+    Args:
+        tile_gaussian_pairs: Integer tensor with shape ``(M, 2)``. Its columns
+            contain row-major tile IDs and global Gaussian IDs, respectively.
+        gaussian_indices: Unique global Gaussian IDs with shape ``(N,)``.
+        depths_c: Positive, finite camera-space depths with shape ``(N,)`` and
+            dtype ``torch.float32``, aligned with ``gaussian_indices``.
+
+    Returns:
+        An index tensor with shape ``(M,)``. Applying it to
+        ``tile_gaussian_pairs`` orders rows first by tile ID and then from
+        nearest to farthest depth within each tile.
+
+    Raises:
+        TypeError: If IDs are not ``torch.int64`` or depths are not
+            ``torch.float32``.
+        ValueError: If shapes, devices, IDs, or depths are invalid, or a pair
+            references a Gaussian absent from ``gaussian_indices``.
+    """
+    if tile_gaussian_pairs.dtype != torch.int64:
+        raise TypeError("tile_gaussian_pairs must have dtype torch.int64")
+    if gaussian_indices.dtype != torch.int64:
+        raise TypeError("gaussian_indices must have dtype torch.int64")
+    if depths_c.dtype != torch.float32:
+        raise TypeError("depths_c must have dtype torch.float32")
+    if tile_gaussian_pairs.ndim != 2 or tile_gaussian_pairs.shape[1] != 2:
+        raise ValueError(
+            "Expected tile_gaussian_pairs shape (M, 2), received "
+            f"{tuple(tile_gaussian_pairs.shape)}"
+        )
+    if gaussian_indices.ndim != 1 or depths_c.ndim != 1:
+        raise ValueError("gaussian_indices and depths_c must be one-dimensional")
+    if gaussian_indices.shape != depths_c.shape:
+        raise ValueError("gaussian_indices and depths_c must have the same shape")
+    if not (tile_gaussian_pairs.device == gaussian_indices.device == depths_c.device):
+        raise ValueError("All inputs must use the same device")
+    if tile_gaussian_pairs.shape[0] == 0:
+        return gaussian_indices.new_empty((0,))
+
+    tile_ids, pair_gaussian_ids = tile_gaussian_pairs.unbind(dim=1)
+    pair_gaussian_ids = pair_gaussian_ids.contiguous()
+    if torch.any(tile_ids < 0).item() or torch.any(tile_ids >= 2**31).item():
+        raise ValueError("Tile IDs must lie in the range [0, 2**31)")
+    if gaussian_indices.numel() == 0:
+        raise ValueError("Pairs cannot reference an empty Gaussian-index tensor")
+    if not torch.isfinite(depths_c).all().item() or torch.any(depths_c <= 0).item():
+        raise ValueError("depths_c must contain only positive, finite values")
+
+    sorted_ids, sorted_positions = torch.sort(gaussian_indices)
+    if torch.any(sorted_ids[1:] == sorted_ids[:-1]).item():
+        raise ValueError("gaussian_indices must contain unique global IDs")
+
+    pair_positions = torch.searchsorted(sorted_ids, pair_gaussian_ids)
+    bounded_positions = pair_positions.clamp(max=sorted_ids.numel() - 1)
+    if torch.any(sorted_ids[bounded_positions] != pair_gaussian_ids).item():
+        raise ValueError("A pair references a Gaussian absent from gaussian_indices")
+
+    pair_depths = depths_c[sorted_positions[bounded_positions]]
+    depth_bits = pair_depths.contiguous().view(torch.int32).to(torch.int64)
+    tile_depth_keys = (tile_ids << 32) | (depth_bits & 0xFFFFFFFF)
+    return torch.argsort(tile_depth_keys)
