@@ -100,3 +100,48 @@ def splat_bounding_boxes(
         [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]]
     )
     return means_px[:, None, :] + splat_radii[:, None, None] * corner_directions
+
+
+def invert_covariances_2d(
+    covariances_px: torch.Tensor,
+) -> torch.Tensor:
+    """Convert symmetric pixel-space covariances into packed conics.
+
+    Args:
+        covariances_px: Invertible symmetric covariance matrices with shape
+            ``(N, 2, 2)``.
+
+    Returns:
+        Packed inverse-covariance coefficients with shape ``(N, 3)``. Each row
+        contains ``(A, B, C)`` representing the conic matrix
+        ``[[A, B], [B, C]]``.
+
+    Raises:
+        TypeError: If ``covariances_px`` is not floating point.
+        ValueError: If the input shape is invalid or a covariance has a
+            non-finite or zero determinant.
+    """
+    if not torch.is_floating_point(covariances_px):
+        raise TypeError("covariances_px must have a floating-point dtype")
+    if covariances_px.ndim != 3 or covariances_px.shape[1:] != (2, 2):
+        raise ValueError(
+            "Expected covariances_px shape (N, 2, 2), received "
+            f"{tuple(covariances_px.shape)}"
+        )
+
+    variance_x = covariances_px[:, 0, 0]
+    covariance_xy = covariances_px[:, 0, 1]
+    variance_y = covariances_px[:, 1, 1]
+    determinant = variance_x * variance_y - covariance_xy.square()
+    if torch.any(~torch.isfinite(determinant) | (determinant == 0)).item():
+        raise ValueError("Covariance determinants must be finite and nonzero")
+
+    inverse_determinant = determinant.reciprocal()
+    return torch.stack(
+        (
+            variance_y * inverse_determinant,
+            -covariance_xy * inverse_determinant,
+            variance_x * inverse_determinant,
+        ),
+        dim=1,
+    )
