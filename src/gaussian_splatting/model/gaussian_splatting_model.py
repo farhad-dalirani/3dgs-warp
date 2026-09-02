@@ -1,6 +1,9 @@
+from pathlib import Path
+
 import torch
 import torch.nn as nn
 
+from gaussian_splatting.data.camera import Camera
 from gaussian_splatting.model.covariance import build_covariance_from_parameters
 from gaussian_splatting.utils.nearest_neighbors import nearest_neighbor_distances
 
@@ -290,3 +293,137 @@ class GaussianSplattingModel(nn.Module):
             raise ValueError("Point colors must contain only finite values")
         if torch.any((colors < 0) | (colors > 1)):
             raise ValueError("Point colors must be in the range [0, 1]")
+
+    @classmethod
+    def from_parameter_state(
+        cls,
+        parameter_state: dict[str, torch.Tensor],
+    ) -> "GaussianSplattingModel":
+        """Construct a model directly from saved trainable parameters.
+
+        This bypasses point-cloud initialization and nearest-neighbor scale
+        estimation. All tensors are cloned into new ``nn.Parameter`` objects.
+
+        Args:
+            parameter_state: Mapping containing ``means``, ``colors``,
+                ``quaternions``, ``opacity_logits``, and ``log_scales``.
+
+        Returns:
+            Model containing independent copies of the supplied parameters.
+
+        Raises:
+            KeyError: If a required parameter is absent.
+            TypeError: If a value is not a floating-point tensor.
+            ValueError: If parameter devices or dtypes differ.
+            RuntimeError: If parameter shapes are not aligned.
+        """
+        required_names = (
+            "means",
+            "colors",
+            "quaternions",
+            "opacity_logits",
+            "log_scales",
+        )
+        parameters = {name: parameter_state[name] for name in required_names}
+        for name, tensor in parameters.items():
+            if not isinstance(tensor, torch.Tensor):
+                raise TypeError(f"{name} must be a tensor")
+            if not torch.is_floating_point(tensor):
+                raise TypeError(f"{name} must have a floating-point dtype")
+
+        means = parameters["means"]
+        if any(
+            tensor.device != means.device or tensor.dtype != means.dtype
+            for tensor in parameters.values()
+        ):
+            raise ValueError("Saved model parameters must use one device and dtype")
+
+        model = cls.__new__(cls)
+        nn.Module.__init__(model)
+        for name, tensor in parameters.items():
+            setattr(model, name, nn.Parameter(tensor.detach().clone()))
+        model.validate_parameter_shapes()
+        return model
+
+    def save(self, path: str | Path, camera: "Camera | None" = None) -> None:
+        """Save the trained Gaussian parameters and an optional default camera.
+
+        Args:
+            path: Destination file. Missing parent directories are created.
+            camera: Optional camera to store alongside the Gaussian model.
+
+        Notes:
+            Optimizer, scheduler, iteration, and random-number-generator state
+            are not included; this is a model artifact, not a training
+            checkpoint.
+        """
+        destination = Path(path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        torch.save(
+            {
+                "artifact_type": "gaussian_splatting_model",
+                "parameter_state": {
+                    name: tensor.detach().cpu()
+                    for name, tensor in self.state_dict().items()
+                },
+                "camera": camera.to_state() if camera is not None else None,
+            },
+            destination,
+        )
+
+    @classmethod
+    def load(
+        cls,
+        path: str | Path,
+        device: str | torch.device = "cpu",
+    ) -> tuple["GaussianSplattingModel", "Camera | None"]:
+        """Load trained Gaussian parameters and an optional stored camera.
+
+        Args:
+            path: Model artifact created by :meth:`save`.
+            device: Destination device or ``"auto"``. Automatic placement
+                selects CUDA when available and CPU otherwise.
+
+        Returns:
+            ``(model, camera)`` where ``camera`` is ``None`` when the artifact
+            was saved without one.
+        """
+        destination_device = cls._resolve_load_device(device)
+        artifact = torch.load(Path(path), map_location="cpu", weights_only=True)
+        if not isinstance(artifact, dict):
+            raise ValueError("Gaussian model artifact must contain a dictionary")
+        if artifact.get("artifact_type") != "gaussian_splatting_model":
+            raise ValueError("Unsupported or missing Gaussian model artifact type")
+        parameter_state = artifact.get("parameter_state")
+        if not isinstance(parameter_state, dict):
+            raise ValueError("Gaussian model artifact has no parameter state")
+        state_on_device = {}
+        for name, tensor in parameter_state.items():
+            if not isinstance(tensor, torch.Tensor):
+                raise ValueError(f"Saved parameter {name} must be a tensor")
+            state_on_device[name] = tensor.to(destination_device)
+
+        model_dtype = state_on_device["means"].dtype
+        camera_state = artifact.get("camera")
+        camera = (
+            Camera.from_state(
+                camera_state,
+                device=destination_device,
+                dtype=model_dtype,
+            )
+            if camera_state is not None
+            else None
+        )
+        return cls.from_parameter_state(state_on_device), camera
+
+    @staticmethod
+    def _resolve_load_device(device: str | torch.device) -> torch.device:
+        if device == "auto":
+            return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        try:
+            resolved = torch.device(device)
+        except (RuntimeError, TypeError) as error:
+            raise ValueError(f"Invalid model device: {device}") from error
+        if resolved.type == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("CUDA was requested for the model but is unavailable")
+        return resolved

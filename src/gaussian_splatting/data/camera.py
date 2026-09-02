@@ -267,3 +267,71 @@ class Camera:
             rotation=self.rotation.to(device=device, dtype=dtype),
             translation=self.translation.to(device=device, dtype=dtype),
         )
+
+    def to_state(self) -> dict[str, object]:
+        """Return a portable CPU representation of this camera.
+
+        The returned dictionary contains only primitive values and tensors, so
+        it can be included in a ``torch.save`` artifact loaded with
+        ``weights_only=True``.
+        """
+        return {
+            "width": self.width,
+            "height": self.height,
+            "fx": self.fx,
+            "fy": self.fy,
+            "cx": self.cx,
+            "cy": self.cy,
+            "rotation": self.rotation.detach().cpu(),
+            "translation": self.translation.detach().cpu(),
+        }
+
+    @classmethod
+    def from_state(
+        cls,
+        state: object,
+        device: torch.device | str = "cpu",
+        dtype: torch.dtype | None = None,
+    ) -> "Camera":
+        """Construct a camera from the representation returned by ``to_state``.
+
+        Args:
+            state: Saved camera dictionary.
+            device: Destination device for pose tensors.
+            dtype: Optional destination dtype for pose tensors. When omitted,
+                their saved dtype is retained.
+
+        Raises:
+            ValueError: If required fields are missing or pose values are not
+                tensors.
+        """
+        if not isinstance(state, dict):
+            raise ValueError("Saved camera must contain a dictionary")
+        required = (
+            "width",
+            "height",
+            "fx",
+            "fy",
+            "cx",
+            "cy",
+            "rotation",
+            "translation",
+        )
+        if any(name not in state for name in required):
+            raise ValueError("Saved camera is missing required fields")
+        rotation = state["rotation"]
+        translation = state["translation"]
+        if not isinstance(rotation, torch.Tensor) or not isinstance(
+            translation, torch.Tensor
+        ):
+            raise ValueError("Saved camera rotation and translation must be tensors")
+        return cls(
+            width=int(state["width"]),
+            height=int(state["height"]),
+            fx=float(state["fx"]),
+            fy=float(state["fy"]),
+            cx=float(state["cx"]),
+            cy=float(state["cy"]),
+            rotation=rotation.to(device=device, dtype=dtype),
+            translation=translation.to(device=device, dtype=dtype),
+        )

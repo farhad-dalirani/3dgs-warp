@@ -1,0 +1,74 @@
+import pytest
+import torch
+
+from gaussian_splatting.data.camera import Camera
+from gaussian_splatting.model import GaussianSplattingModel
+
+
+def make_model() -> GaussianSplattingModel:
+    model = GaussianSplattingModel(
+        (
+            torch.tensor([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]),
+            torch.tensor([[0.2, 0.3, 0.4], [0.6, 0.7, 0.8]]),
+        )
+    )
+    with torch.no_grad():
+        model.log_scales.add_(0.25)
+        model.opacity_logits.sub_(0.5)
+        model.quaternions[:, 1] = 0.1
+    return model
+
+
+def test_save_and_load_gaussian_model_round_trip(tmp_path) -> None:
+    model = make_model()
+    path = tmp_path / "nested" / "model.pt"
+
+    model.save(path)
+    loaded, camera = GaussianSplattingModel.load(path)
+
+    assert path.is_file()
+    assert camera is None
+    assert loaded.device == torch.device("cpu")
+    for name, expected in model.state_dict().items():
+        torch.testing.assert_close(loaded.state_dict()[name], expected)
+        assert loaded.state_dict()[name].data_ptr() != expected.data_ptr()
+
+
+def test_load_gaussian_model_rejects_wrong_artifact_type(tmp_path) -> None:
+    path = tmp_path / "invalid.pt"
+    torch.save(
+        {"artifact_type": "other", "parameter_state": {}},
+        path,
+    )
+
+    with pytest.raises(ValueError, match="artifact type"):
+        GaussianSplattingModel.load(path)
+
+
+def test_model_methods_round_trip_optional_camera(tmp_path) -> None:
+    model = make_model()
+    camera = Camera(
+        width=640,
+        height=480,
+        fx=500.0,
+        fy=501.0,
+        cx=320.0,
+        cy=240.0,
+        rotation=torch.eye(3),
+        translation=torch.tensor([1.0, 2.0, 3.0]),
+    )
+    path = tmp_path / "model_with_camera.pt"
+
+    model.save(path, camera=camera)
+    loaded, loaded_camera = GaussianSplattingModel.load(path)
+
+    assert isinstance(loaded, GaussianSplattingModel)
+    assert loaded_camera is not None
+    assert loaded_camera.width == camera.width
+    assert loaded_camera.height == camera.height
+    assert loaded_camera.fx == camera.fx
+    assert loaded_camera.fy == camera.fy
+    assert loaded_camera.cx == camera.cx
+    assert loaded_camera.cy == camera.cy
+    torch.testing.assert_close(loaded_camera.rotation, camera.rotation)
+    torch.testing.assert_close(loaded_camera.translation, camera.translation)
