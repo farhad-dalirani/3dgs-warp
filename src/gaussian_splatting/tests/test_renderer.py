@@ -48,6 +48,9 @@ def test_create_renderer_builds_culling_from_config() -> None:
         minimum_variance_px=0.4,
         determinant_epsilon=1e-6,
         tile_size=8,
+        minimum_alpha=0.01,
+        maximum_alpha=0.9,
+        minimum_transmittance=0.001,
     )
 
     renderer = create_renderer(config)
@@ -57,6 +60,9 @@ def test_create_renderer_builds_culling_from_config() -> None:
     assert renderer.guard_band_factor == 1.5
     assert renderer.minimum_variance_px == 0.4
     assert renderer.tile_size == 8
+    assert renderer.minimum_alpha == 0.01
+    assert renderer.maximum_alpha == 0.9
+    assert renderer.minimum_transmittance == 0.001
 
 
 def test_create_renderer_uses_default_config() -> None:
@@ -68,3 +74,58 @@ def test_create_renderer_uses_default_config() -> None:
     assert renderer.guard_band_factor == config.guard_band_factor
     assert renderer.minimum_variance_px == config.minimum_variance_px
     assert renderer.tile_size == config.tile_size
+    assert renderer.minimum_alpha == config.minimum_alpha
+    assert renderer.maximum_alpha == config.maximum_alpha
+    assert renderer.minimum_transmittance == config.minimum_transmittance
+
+
+def test_rasterizer_blends_one_gaussian_on_black_background() -> None:
+    renderer = create_renderer(RendererConfig(tile_size=2))
+
+    image = renderer.rasterizer(
+        image_width=2,
+        image_height=2,
+        tile_ranges=torch.tensor([[0, 1]]),
+        sorted_means_px=torch.tensor([[0.0, 0.0]]),
+        sorted_covariances_px=torch.eye(2).unsqueeze(0),
+        sorted_colors=torch.tensor([[1.0, 0.0, 0.0]]),
+        sorted_opacities=torch.tensor([[0.5]]),
+    )
+
+    assert image.shape == (3, 2, 2)
+    torch.testing.assert_close(image[:, 0, 0], torch.tensor([0.5, 0.0, 0.0]))
+
+
+def test_rasterizer_leaves_empty_tiles_black() -> None:
+    renderer = create_renderer(RendererConfig(tile_size=2))
+
+    image = renderer.rasterizer(
+        image_width=2,
+        image_height=2,
+        tile_ranges=torch.tensor([[0, 0]]),
+        sorted_means_px=torch.empty((0, 2)),
+        sorted_covariances_px=torch.empty((0, 2, 2)),
+        sorted_colors=torch.empty((0, 3)),
+        sorted_opacities=torch.empty((0, 1)),
+    )
+
+    torch.testing.assert_close(image, torch.zeros((3, 2, 2)))
+
+
+def test_rasterizer_does_not_blend_contribution_that_saturates_pixel() -> None:
+    renderer = create_renderer(RendererConfig(tile_size=1, maximum_alpha=0.995))
+
+    image = renderer.rasterizer(
+        image_width=1,
+        image_height=1,
+        tile_ranges=torch.tensor([[0, 2]]),
+        sorted_means_px=torch.tensor([[0.0, 0.0], [0.0, 0.0]]),
+        sorted_covariances_px=torch.eye(2).repeat(2, 1, 1),
+        sorted_colors=torch.tensor([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+        sorted_opacities=torch.ones((2, 1)),
+    )
+
+    torch.testing.assert_close(
+        image[:, 0, 0],
+        torch.tensor([0.995, 0.0, 0.0]),
+    )

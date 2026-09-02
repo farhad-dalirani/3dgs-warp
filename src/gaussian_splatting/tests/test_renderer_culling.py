@@ -180,6 +180,9 @@ def test_renderer_config_exposes_projection_stability_controls() -> None:
 
     assert config.guard_band_factor == 1.3
     assert config.minimum_variance_px == 0.3
+    assert config.minimum_alpha == 1.0 / 255.0
+    assert config.maximum_alpha == 0.99
+    assert config.minimum_transmittance == 1e-4
     assert config.determinant_epsilon == 1e-8
     assert config.tile_size == 16
 
@@ -212,3 +215,35 @@ def test_renderer_config_rejects_non_positive_tile_size(tile_size: int) -> None:
 def test_renderer_config_rejects_non_integer_tile_size(tile_size: object) -> None:
     with pytest.raises(TypeError, match="tile_size"):
         RendererConfig(tile_size=tile_size)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("minimum_alpha", [-0.1, 1.1, float("inf"), float("nan")])
+def test_renderer_config_rejects_invalid_minimum_alpha(
+    minimum_alpha: float,
+) -> None:
+    with pytest.raises(ValueError, match="minimum_alpha"):
+        RendererConfig(minimum_alpha=minimum_alpha)
+
+
+@pytest.mark.parametrize("maximum_alpha", [-0.1, 1.1, float("inf"), float("nan")])
+def test_renderer_config_rejects_invalid_maximum_alpha(
+    maximum_alpha: float,
+) -> None:
+    with pytest.raises(ValueError, match="maximum_alpha"):
+        RendererConfig(maximum_alpha=maximum_alpha)
+
+
+def test_renderer_config_rejects_minimum_alpha_above_maximum() -> None:
+    with pytest.raises(ValueError, match="must not exceed"):
+        RendererConfig(minimum_alpha=0.5, maximum_alpha=0.25)
+
+
+@pytest.mark.parametrize(
+    "minimum_transmittance",
+    [-0.1, 1.1, float("inf"), float("nan")],
+)
+def test_renderer_config_rejects_invalid_minimum_transmittance(
+    minimum_transmittance: float,
+) -> None:
+    with pytest.raises(ValueError, match="minimum_transmittance"):
+        RendererConfig(minimum_transmittance=minimum_transmittance)

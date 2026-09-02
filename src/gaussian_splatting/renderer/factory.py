@@ -35,4 +35,7 @@ def create_renderer(config: RendererConfig | None = None) -> Renderer:
         guard_band_factor=config.guard_band_factor,
         minimum_variance_px=config.minimum_variance_px,
         tile_size=config.tile_size,
+        minimum_alpha=config.minimum_alpha,
+        maximum_alpha=config.maximum_alpha,
+        minimum_transmittance=config.minimum_transmittance,
     )

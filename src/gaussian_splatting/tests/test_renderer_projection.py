@@ -3,6 +3,7 @@ import torch
 
 from gaussian_splatting.data import Camera
 from gaussian_splatting.renderer.footprints import (
+    invert_covariances_2d,
     largest_eigenvalues_2d,
     splat_bounding_boxes,
     three_sigma_splat_radii_2d,
@@ -22,6 +23,34 @@ from gaussian_splatting.renderer.tiling import (
     tile_gaussian_pairs,
     tile_gaussian_pairs_from_coordinates,
 )
+
+
+def test_invert_covariances_2d_returns_packed_conic_coefficients() -> None:
+    covariances = torch.tensor(
+        [
+            [[4.0, 1.0], [1.0, 3.0]],
+            [[2.0, -0.5], [-0.5, 1.0]],
+        ]
+    )
+
+    conics = invert_covariances_2d(covariances)
+
+    inverse = torch.linalg.inv(covariances)
+    expected = torch.stack(
+        (inverse[:, 0, 0], inverse[:, 0, 1], inverse[:, 1, 1]),
+        dim=1,
+    )
+    torch.testing.assert_close(conics, expected)
+
+
+def test_invert_covariances_2d_rejects_singular_covariance() -> None:
+    with pytest.raises(ValueError, match="finite and nonzero"):
+        invert_covariances_2d(torch.tensor([[[1.0, 1.0], [1.0, 1.0]]]))
+
+
+def test_invert_covariances_2d_rejects_non_floating_input() -> None:
+    with pytest.raises(TypeError, match="floating-point"):
+        invert_covariances_2d(torch.ones((1, 2, 2), dtype=torch.int64))
 
 
 def test_largest_eigenvalues_2d_returns_largest_value_for_each_covariance() -> None:

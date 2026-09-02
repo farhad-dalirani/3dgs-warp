@@ -16,6 +16,12 @@ class RendererConfig:
         determinant_epsilon: Smallest accepted projected covariance
             determinant before conic inversion.
         tile_size: Width and height of each square rasterization tile in pixels.
+        minimum_alpha: Smallest alpha contribution retained during
+            rasterization. Smaller contributions are skipped.
+        maximum_alpha: Largest alpha contribution used during rasterization.
+            Larger contributions are clamped to this value.
+        minimum_transmittance: Pixel traversal stops before a contribution
+            that would reduce transmittance below this value.
     """
 
     near_camera_threshold: float = 0.2
@@ -23,6 +29,9 @@ class RendererConfig:
     minimum_variance_px: float = 0.3
     determinant_epsilon: float = 1e-8
     tile_size: int = 16
+    minimum_alpha: float = 1.0 / 255.0
+    maximum_alpha: float = 0.99
+    minimum_transmittance: float = 1e-4
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.near_camera_threshold):
@@ -45,3 +54,17 @@ class RendererConfig:
             raise TypeError("tile_size must be an integer")
         if self.tile_size <= 0:
             raise ValueError("tile_size must be greater than zero")
+        if not math.isfinite(self.minimum_alpha):
+            raise ValueError("minimum_alpha must be finite")
+        if not 0.0 <= self.minimum_alpha <= 1.0:
+            raise ValueError("minimum_alpha must be in the range [0, 1]")
+        if not math.isfinite(self.maximum_alpha):
+            raise ValueError("maximum_alpha must be finite")
+        if not 0.0 <= self.maximum_alpha <= 1.0:
+            raise ValueError("maximum_alpha must be in the range [0, 1]")
+        if self.minimum_alpha > self.maximum_alpha:
+            raise ValueError("minimum_alpha must not exceed maximum_alpha")
+        if not math.isfinite(self.minimum_transmittance):
+            raise ValueError("minimum_transmittance must be finite")
+        if not 0.0 <= self.minimum_transmittance <= 1.0:
+            raise ValueError("minimum_transmittance must be in the range [0, 1]")
