@@ -48,12 +48,18 @@ def splat_tile_coordinates(
     tile_min = torch.floor(bounding_boxes.amin(dim=1) / tile_size).to(torch.int64)
     tile_max = torch.floor(bounding_boxes.amax(dim=1) / tile_size).to(torch.int64)
 
+    minimum_bounds = tile_min.clamp_min(0)
+    maximum_bounds = torch.stack(
+        (
+            tile_max[:, 0].clamp_max(tile_count_x - 1),
+            tile_max[:, 1].clamp_max(tile_count_y - 1),
+        ),
+        dim=1,
+    )
+    bounds = torch.cat((minimum_bounds, maximum_bounds), dim=1).cpu().tolist()
+
     covered_tiles = []
-    for minimum, maximum in zip(tile_min, tile_max, strict=True):
-        min_x = max(minimum[0].item(), 0)
-        min_y = max(minimum[1].item(), 0)
-        max_x = min(maximum[0].item(), tile_count_x - 1)
-        max_y = min(maximum[1].item(), tile_count_y - 1)
+    for min_x, min_y, max_x, max_y in bounds:
 
         if min_x > max_x or min_y > max_y:
             covered_tiles.append(
