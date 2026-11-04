@@ -55,11 +55,56 @@ def gaussian_power_alpha_wp(
     return wp.vec2(power, wp.min(maximum_alpha, opacity * weight))
 
 
+@wp.func
+def copy_scalar_wp(value: float):
+    return value
+
+
+@wp.func
+def copy_pixel_wp(value: wp.vec2):
+    return value
+
+
 @lru_cache(maxsize=None)
 def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
     """Cache a compiled kernel specialization for each pair of batch sizes."""
     gaussian_chunk_size = wp.constant(gaussian_chunk_size)
     pixel_batch_size = wp.constant(pixel_batch_size)
+
+    @wp.func
+    def load_gaussian_attribute_pairs_wp(
+        attributes: wp.array2d[wp.float32], batch_start: int, column: int
+    ):
+        """Load G scalar attributes and broadcast them to a (P, G) tile."""
+        values = wp.tile_load(
+            attributes,
+            shape=(gaussian_chunk_size, 1),
+            offset=(batch_start, column),
+        )
+        pairs = wp.tile_broadcast(
+            wp.tile_transpose(values),
+            shape=(pixel_batch_size, gaussian_chunk_size),
+        )
+        # Return owning storage rather than a view of a function-local tile.
+        return wp.tile_map(copy_scalar_wp, pairs)
+
+    @wp.func
+    def make_pixel_pairs_wp(pixel_base: int, tile_i: int, tile_j: int, tile_size: int):
+        """Broadcast P pixel coordinates to a (P, G) tile of vec2 values."""
+        pixels = wp.tile_map(
+            pixel_coordinates_wp,
+            wp.tile_arange(pixel_batch_size, dtype=int),
+            pixel_base,
+            tile_i,
+            tile_j,
+            tile_size,
+        )
+        pairs = wp.tile_broadcast(
+            wp.tile_reshape(pixels, shape=(pixel_batch_size, 1)),
+            shape=(pixel_batch_size, gaussian_chunk_size),
+        )
+        # Broadcast/reshape are views; materialize before leaving this function.
+        return wp.tile_map(copy_pixel_wp, pairs)
 
     @wp.kernel(enable_backward=False)
     def rasterizer_wp(
@@ -95,75 +140,28 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
             )
             transmittance = float(1.0)
             color = wp.vec3(0.0)
+            # Pixel positions are unchanged across Gaussian batches.
+            pixel_pairs = make_pixel_pairs_wp(pixel_base, tile_i, tile_j, tile_size)
             batch_start = start
             while batch_start < end:
-                # Pixels vary down rows; Gaussians vary across columns. Every
-                # tile_map operand has shape (pixel_batch_size, gaussian_chunk_size).
-                pixels = wp.tile_map(
-                    pixel_coordinates_wp,
-                    wp.tile_arange(pixel_batch_size, dtype=int),
-                    pixel_base,
-                    tile_i,
-                    tile_j,
-                    tile_size,
+                # Rows are pixels; columns are Gaussians in depth order.
+                mean_x_pairs = load_gaussian_attribute_pairs_wp(
+                    sorted_means_px, batch_start, 0
                 )
-                pixel_pairs = wp.tile_broadcast(
-                    wp.tile_reshape(pixels, shape=(pixel_batch_size, 1)),
-                    shape=(pixel_batch_size, gaussian_chunk_size),
+                mean_y_pairs = load_gaussian_attribute_pairs_wp(
+                    sorted_means_px, batch_start, 1
                 )
-                mean_x_column = wp.tile_load(
-                    sorted_means_px,
-                    shape=(gaussian_chunk_size, 1),
-                    offset=(batch_start, 0),
+                a_pairs = load_gaussian_attribute_pairs_wp(
+                    sorted_conics, batch_start, 0
                 )
-                mean_x_pairs = wp.tile_broadcast(
-                    wp.tile_transpose(mean_x_column),
-                    shape=(pixel_batch_size, gaussian_chunk_size),
+                b_pairs = load_gaussian_attribute_pairs_wp(
+                    sorted_conics, batch_start, 1
                 )
-                mean_y_column = wp.tile_load(
-                    sorted_means_px,
-                    shape=(gaussian_chunk_size, 1),
-                    offset=(batch_start, 1),
+                c_pairs = load_gaussian_attribute_pairs_wp(
+                    sorted_conics, batch_start, 2
                 )
-                mean_y_pairs = wp.tile_broadcast(
-                    wp.tile_transpose(mean_y_column),
-                    shape=(pixel_batch_size, gaussian_chunk_size),
-                )
-                a_column = wp.tile_load(
-                    sorted_conics,
-                    shape=(gaussian_chunk_size, 1),
-                    offset=(batch_start, 0),
-                )
-                a_pairs = wp.tile_broadcast(
-                    wp.tile_transpose(a_column),
-                    shape=(pixel_batch_size, gaussian_chunk_size),
-                )
-                b_column = wp.tile_load(
-                    sorted_conics,
-                    shape=(gaussian_chunk_size, 1),
-                    offset=(batch_start, 1),
-                )
-                b_pairs = wp.tile_broadcast(
-                    wp.tile_transpose(b_column),
-                    shape=(pixel_batch_size, gaussian_chunk_size),
-                )
-                c_column = wp.tile_load(
-                    sorted_conics,
-                    shape=(gaussian_chunk_size, 1),
-                    offset=(batch_start, 2),
-                )
-                c_pairs = wp.tile_broadcast(
-                    wp.tile_transpose(c_column),
-                    shape=(pixel_batch_size, gaussian_chunk_size),
-                )
-                opacity_column = wp.tile_load(
-                    sorted_opacities,
-                    shape=(gaussian_chunk_size, 1),
-                    offset=(batch_start, 0),
-                )
-                opacity_pairs = wp.tile_broadcast(
-                    wp.tile_transpose(opacity_column),
-                    shape=(pixel_batch_size, gaussian_chunk_size),
+                opacity_pairs = load_gaussian_attribute_pairs_wp(
+                    sorted_opacities, batch_start, 0
                 )
                 # The expensive exponential is evaluated for the complete batch
                 # before the ordered compositing loop below.
