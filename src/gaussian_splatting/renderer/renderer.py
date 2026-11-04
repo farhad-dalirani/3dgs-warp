@@ -38,6 +38,8 @@ class Renderer:
         minimum_alpha: float = 1.0 / 255.0,
         maximum_alpha: float = 0.99,
         minimum_transmittance: float = 1e-4,
+        gaussian_chunk_size: int = 32,
+        pixel_batch_size: int = 16 * 16,
     ) -> None:
         """Create a renderer from its rendering components.
 
@@ -50,6 +52,8 @@ class Renderer:
                 projected covariance.
             tile_size: Width and height of each square rasterization tile in
                 pixels.
+            gaussian_chunk_size: Gaussians evaluated per Warp batch.
+            pixel_batch_size: Pixels per Warp batch and CUDA block threads.
             minimum_alpha: Smallest alpha contribution retained during
                 rasterization.
             maximum_alpha: Largest alpha contribution used during
@@ -61,6 +65,8 @@ class Renderer:
         self.guard_band_factor = guard_band_factor
         self.minimum_variance_px = minimum_variance_px
         self.tile_size = tile_size
+        self.gaussian_chunk_size = gaussian_chunk_size
+        self.pixel_batch_size = pixel_batch_size
         self.minimum_alpha = minimum_alpha
         self.maximum_alpha = maximum_alpha
         self.minimum_transmittance = minimum_transmittance
@@ -269,13 +275,38 @@ class Renderer:
             dtype of ``sorted_means_px``.
 
         Note:
-            This is the readable PyTorch correctness implementation. Its
-            per-tile Python traversal is not intended to match the performance
-            of the future fused CUDA rasterizer.
+            Float32 CUDA inference uses the cooperative Warp rasterizer.
+            CPU, other dtypes, and calls requiring PyTorch gradients use the
+            readable PyTorch correctness implementation below.
         """
         # Convert each projected covariance once. The resulting packed conics
         # are aligned with every other duplicated, tile-sorted attribute.
         sorted_conics = invert_covariances_2d(covariances_px=sorted_covariances_px)
+
+        # Preserve the differentiable reference path for training and non-float32
+        # inputs. Warp supplies the fused CUDA forward pass for inference.
+        attributes = (sorted_means_px, sorted_conics, sorted_colors, sorted_opacities)
+        if (
+            sorted_means_px.is_cuda
+            and all(t.dtype == torch.float32 for t in attributes)
+            and not (
+                torch.is_grad_enabled() and any(t.requires_grad for t in attributes)
+            )
+        ):
+            from gaussian_splatting.renderer.kernels import rasterize_warp
+
+            return rasterize_warp(
+                image_width,
+                image_height,
+                self.tile_size,
+                tile_ranges,
+                *attributes,
+                self.minimum_alpha,
+                self.maximum_alpha,
+                self.minimum_transmittance,
+                gaussian_chunk_size=self.gaussian_chunk_size,
+                pixel_batch_size=self.pixel_batch_size,
+            )
 
         # A zero-initialized canvas implements a fixed black background.
         canvas = sorted_means_px.new_zeros(

@@ -16,6 +16,8 @@ class RendererConfig:
         determinant_epsilon: Smallest accepted projected covariance
             determinant before conic inversion.
         tile_size: Width and height of each square rasterization tile in pixels.
+        gaussian_chunk_size: Gaussians evaluated per Warp batch.
+        pixel_batch_size: Pixels per Warp batch and threads per CUDA block.
         minimum_alpha: Smallest alpha contribution retained during
             rasterization. Smaller contributions are skipped.
         maximum_alpha: Largest alpha contribution used during rasterization.
@@ -32,8 +34,18 @@ class RendererConfig:
     minimum_alpha: float = 1.0 / 255.0
     maximum_alpha: float = 0.99
     minimum_transmittance: float = 1e-4
+    gaussian_chunk_size: int = 32
+    pixel_batch_size: int = 16 * 16
 
     def __post_init__(self) -> None:
+        for name in ("gaussian_chunk_size", "pixel_batch_size"):
+            value = getattr(self, name)
+            if type(value) is not int:
+                raise TypeError(f"{name} must be an integer")
+            if value <= 0:
+                raise ValueError(f"{name} must be greater than zero")
+        if self.pixel_batch_size > 1024:
+            raise ValueError("pixel_batch_size must not exceed 1024 threads")
         if not math.isfinite(self.near_camera_threshold):
             raise ValueError("near_camera_threshold must be finite")
         if self.near_camera_threshold <= 0.0:

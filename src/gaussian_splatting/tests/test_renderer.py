@@ -51,6 +51,8 @@ def test_create_renderer_builds_culling_from_config() -> None:
         minimum_alpha=0.01,
         maximum_alpha=0.9,
         minimum_transmittance=0.001,
+        gaussian_chunk_size=7,
+        pixel_batch_size=32,
     )
 
     renderer = create_renderer(config)
@@ -63,6 +65,8 @@ def test_create_renderer_builds_culling_from_config() -> None:
     assert renderer.minimum_alpha == 0.01
     assert renderer.maximum_alpha == 0.9
     assert renderer.minimum_transmittance == 0.001
+    assert renderer.gaussian_chunk_size == 7
+    assert renderer.pixel_batch_size == 32
 
 
 def test_create_renderer_uses_default_config() -> None:

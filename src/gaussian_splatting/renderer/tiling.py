@@ -18,7 +18,8 @@ def splat_tile_coordinates(
     Bounding boxes are clipped to the image's tile grid. Tiles are enumerated
     in row-major order, with coordinates stored as ``(tile_x, tile_y)``. A
     splat whose bounding box is completely outside the image contributes an
-    empty tensor.
+    empty tensor. Coordinates are generated in one flat batch and split into
+    per-splat views; no per-splat GPU launches are needed.
 
     Args:
         bounding_boxes: Pixel-space bounding-box corners with shape
@@ -56,25 +57,30 @@ def splat_tile_coordinates(
         ),
         dim=1,
     )
-    bounds = torch.cat((minimum_bounds, maximum_bounds), dim=1).cpu().tolist()
+    if bounding_boxes.shape[0] == 0:
+        return []
 
-    covered_tiles = []
-    for min_x, min_y, max_x, max_y in bounds:
-
-        if min_x > max_x or min_y > max_y:
-            covered_tiles.append(
-                torch.empty((0, 2), dtype=torch.int64, device=bounding_boxes.device)
-            )
-            continue
-
-        tile_y, tile_x = torch.meshgrid(
-            torch.arange(min_y, max_y + 1, device=bounding_boxes.device),
-            torch.arange(min_x, max_x + 1, device=bounding_boxes.device),
-            indexing="ij",
-        )
-        covered_tiles.append(torch.stack((tile_x.flatten(), tile_y.flatten()), dim=1))
-
-    return covered_tiles
+    extents = (maximum_bounds - minimum_bounds + 1).clamp_min(0)
+    counts = extents[:, 0] * extents[:, 1]
+    # The list API requires host split sizes. Transfer only counts once, and
+    # pass output_size to avoid another synchronization in repeat_interleave.
+    split_sizes = counts.cpu().tolist()
+    overlap_count = sum(split_sizes)
+    splat_ids = torch.repeat_interleave(
+        torch.arange(counts.shape[0], device=bounding_boxes.device),
+        counts,
+        output_size=overlap_count,
+    )
+    starts = counts.cumsum(dim=0) - counts
+    local_indices = (
+        torch.arange(overlap_count, device=bounding_boxes.device) - starts[splat_ids]
+    )
+    widths = extents[splat_ids, 0]
+    # Empty splats have no repeated IDs, so widths contains no zero divisors.
+    tile_x = minimum_bounds[splat_ids, 0] + local_indices % widths
+    tile_y = minimum_bounds[splat_ids, 1] + local_indices // widths
+    coordinates = torch.stack((tile_x, tile_y), dim=1)
+    return list(torch.split(coordinates, split_sizes))
 
 
 def prepare_splat_tile_coverage(

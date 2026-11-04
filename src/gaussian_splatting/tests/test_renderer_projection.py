@@ -564,3 +564,36 @@ def test_rejects_integer_inputs() -> None:
             torch.ones(2, dtype=torch.int64),
             torch.ones(2, dtype=torch.int64),
         )
+
+
+@pytest.mark.parametrize("count", [0, 1, 100])
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param(
+            "cuda",
+            marks=pytest.mark.skipif(
+                not torch.cuda.is_available(), reason="CUDA unavailable"
+            ),
+        ),
+    ],
+)
+def test_batched_tile_coverage_matches_grid_enumeration(count, device):
+    generator = torch.Generator().manual_seed(123)
+    boxes = torch.randint(-50, 80, (count, 4, 2), generator=generator).float()
+    actual = splat_tile_coordinates(boxes.to(device), 35, 23, tile_size=8)
+    assert len(actual) == count
+    for box, coordinates in zip(boxes, actual, strict=True):
+        lower = torch.floor(box.amin(dim=0) / 8).tolist()
+        upper = torch.floor(box.amax(dim=0) / 8).tolist()
+        expected = [
+            [x, y]
+            for y in range(3)
+            for x in range(5)
+            if lower[0] <= x <= upper[0] and lower[1] <= y <= upper[1]
+        ]
+        assert coordinates.device.type == device
+        torch.testing.assert_close(
+            coordinates.cpu(), torch.tensor(expected, dtype=torch.int64).reshape(-1, 2)
+        )
