@@ -14,10 +14,17 @@ def gaussian_falloff_2d_wp(
     mean_px: wp.vec2,
     conic: wp.vec3,
 ):
-    """Return power and exp(power) for one pixel and a projected Gaussian.
+    """Evaluate the 2D Gaussian falloff at one pixel.
 
-    conic packs the inverse 2D covariance as (A, B, C), representing
-    [[A, B], [B, C]]. Opacity and alpha thresholds belong to compositing.
+    Args:
+        pixel_xy: Pixel coordinates as an (x, y) vector.
+        mean_px: Projected Gaussian center as an (x, y) vector.
+        conic: Packed inverse covariance (A, B, C), representing
+            [[A, B], [B, C]].
+
+    Returns:
+        Tuple of the quadratic exponent and its exponential. Opacity and
+        alpha thresholds are applied separately during compositing.
     """
     delta = pixel_xy - mean_px
     dx = delta[0]
@@ -30,6 +37,19 @@ def gaussian_falloff_2d_wp(
 def pixel_coordinates_wp(
     index: int, pixel_base: int, tile_i: int, tile_j: int, tile_size: int
 ):
+    """Convert a pixel batch index to global image coordinates.
+
+    Args:
+        index: Pixel index within the current batch.
+        pixel_base: First flattened pixel index within the image tile.
+        tile_i: Image tile row index.
+        tile_j: Image tile column index.
+        tile_size: Width and height of an image tile in pixels.
+
+    Returns:
+        A vec2 containing global (x, y) pixel coordinates. Coordinates may
+        exceed image bounds; the caller must mask inactive pixels.
+    """
     local = pixel_base + index
     return wp.vec2(
         float(tile_j * tile_size + local % tile_size),
@@ -48,7 +68,22 @@ def gaussian_power_alpha_wp(
     opacity: float,
     maximum_alpha: float,
 ):
-    """One pixel–Gaussian pair; tile_map evaluates the whole pair grid."""
+    """Evaluate the exponent and clamped alpha for a pixel–Gaussian pair.
+
+    Args:
+        pixel_xy: Global (x, y) pixel coordinates.
+        mean_x: Projected Gaussian center's x coordinate.
+        mean_y: Projected Gaussian center's y coordinate.
+        a: Inverse covariance coefficient for dx squared.
+        b: Inverse covariance coefficient for the dx * dy cross term.
+        c: Inverse covariance coefficient for dy squared.
+        opacity: Activated Gaussian opacity.
+        maximum_alpha: Upper bound applied to opacity times falloff.
+
+    Returns:
+        A vec2 containing (power, alpha). The caller checks positive powers
+        and the minimum alpha threshold before blending.
+    """
     power, weight = gaussian_falloff_2d_wp(
         pixel_xy, wp.vec2(mean_x, mean_y), wp.vec3(a, b, c)
     )
@@ -57,17 +92,50 @@ def gaussian_power_alpha_wp(
 
 @wp.func
 def copy_scalar_wp(value: float):
+    """Return a scalar unchanged for tile materialization.
+
+    Args:
+        value: Scalar element supplied by tile_map.
+
+    Returns:
+        The same scalar. Mapping this identity over a tile produces owning
+        storage for values previously represented by a broadcast view.
+    """
     return value
 
 
 @wp.func
 def copy_pixel_wp(value: wp.vec2):
+    """Return a pixel vector unchanged for tile materialization.
+
+    Args:
+        value: Pixel (x, y) vector supplied by tile_map.
+
+    Returns:
+        The same vec2. Mapping this identity over a tile materializes its
+        elements while preserving the vector element type.
+    """
     return value
 
 
 @lru_cache(maxsize=None)
 def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
-    """Cache a compiled kernel specialization for each pair of batch sizes."""
+    """Get a cached Warp kernel specialized for the requested batch sizes.
+
+    Args:
+        gaussian_chunk_size: Positive number of Gaussians per batch, used
+            as a compile-time tile dimension.
+        pixel_batch_size: Positive number of pixels per batch and CUDA
+            threads per block, used as a compile-time tile dimension.
+
+    Returns:
+        A forward-only Warp kernel with helpers specialized for these sizes.
+        Warp compiles and loads the kernel on first use for a device.
+
+    Note:
+        Callers must supply valid launch sizes. The rasterize_warp wrapper
+        validates these settings before requesting a specialization.
+    """
     gaussian_chunk_size = wp.constant(gaussian_chunk_size)
     pixel_batch_size = wp.constant(pixel_batch_size)
 
@@ -75,7 +143,23 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
     def load_gaussian_attribute_pairs_wp(
         attributes: wp.array2d[wp.float32], batch_start: int, column: int
     ):
-        """Load G scalar attributes and broadcast them to a (P, G) tile."""
+        """Load one attribute column and broadcast it across a pixel batch.
+
+        Args:
+            attributes: Float32 array with shape (M, K), where M counts sorted
+                Gaussian–tile overlaps and K counts attribute components.
+            batch_start: First Gaussian overlap row to load.
+            column: Attribute component index within [0, K).
+
+        Returns:
+            An owning float32 tile with shape (pixel_batch_size,
+            gaussian_chunk_size). Each row repeats the same Gaussian attributes.
+            Source rows past the array bounds load as zero.
+
+        Note:
+            Every thread in the block must participate in this cooperative call.
+            The caller must ignore rows beyond the current tile's Gaussian range.
+        """
         values = wp.tile_load(
             attributes,
             shape=(gaussian_chunk_size, 1),
@@ -90,7 +174,23 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
 
     @wp.func
     def make_pixel_pairs_wp(pixel_base: int, tile_i: int, tile_j: int, tile_size: int):
-        """Broadcast P pixel coordinates to a (P, G) tile of vec2 values."""
+        """Broadcast pixel coordinates across a Gaussian batch.
+
+        Args:
+            pixel_base: First flattened pixel index within the image tile.
+            tile_i: Image tile row index.
+            tile_j: Image tile column index.
+            tile_size: Width and height of an image tile in pixels.
+
+        Returns:
+            An owning tile with shape (pixel_batch_size, gaussian_chunk_size)
+            and vec2 elements. Each row repeats one pixel's (x, y) coordinates;
+            vector components do not add tile dimensions.
+
+        Note:
+            Every thread in the block must participate. Image-boundary and
+            partial-batch masking are handled by the caller.
+        """
         pixels = wp.tile_map(
             pixel_coordinates_wp,
             wp.tile_arange(pixel_batch_size, dtype=int),
@@ -122,6 +222,35 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
         maximum_alpha: float,
         minimum_transmittance: float,
     ):
+        """Composite tile-sorted Gaussians onto an RGB canvas in place.
+
+        Args:
+            canvas: Writable float32 RGB array with shape (3, H, W).
+            image_width: Output width W in pixels.
+            image_height: Output height H in pixels.
+            tile_size: Width and height of a square image tile in pixels.
+            num_tile_col: Number of image tile columns, including edge tiles.
+            tile_ranges: Int64 array with shape (T, 2), containing half-open
+                [start, end) ranges into the sorted Gaussian overlap arrays.
+            sorted_means_px: Float32 projected centers with shape (M, 2).
+            sorted_conics: Float32 inverse covariance coefficients (A, B, C)
+                with shape (M, 3).
+            sorted_colors: Float32 RGB colors with shape (M, 3).
+            sorted_opacities: Float32 activated opacities with shape (M, 1).
+            minimum_alpha: Smallest alpha accepted for blending.
+            maximum_alpha: Upper bound on per-Gaussian alpha.
+            minimum_transmittance: Stop a pixel before adding a contribution
+                that would reduce its transmittance below this threshold.
+
+        Note:
+            Writes canvas in place and returns no value. Launch a tiled grid
+            of (tile_rows, tile_columns) with pixel_batch_size threads per CUDA
+            block. Each block handles one image tile. Attribute rows must be
+            duplicated per overlap and sorted front to back within each tile.
+            Falloff evaluation is batched; compositing preserves depth order.
+            Inactive lanes still participate in all cooperative tile operations.
+            Backward computation is disabled.
+        """
         tile_i, tile_j, lane = wp.tid()
         tile_id = tile_i * num_tile_col + tile_j
         start = int(tile_ranges[tile_id, 0])
@@ -229,11 +358,40 @@ def rasterize_warp(
     gaussian_chunk_size: int = RendererConfig.gaussian_chunk_size,
     pixel_batch_size: int = RendererConfig.pixel_batch_size,
 ) -> torch.Tensor:
-    """Rasterize float32 tensors without a PyTorch autograd connection.
+    """Rasterize tile-sorted PyTorch tensors with the forward-only Warp kernel.
 
-    Inputs must share a device and use the duplicated, front-to-back tile order.
-    CUDA launches use PyTorch's current stream so producers and consumers stay
-    ordered without a device-wide synchronization.
+    Args:
+        image_width: Positive output image width W in pixels.
+        image_height: Positive output image height H in pixels.
+        tile_size: Positive width and height of each square image tile.
+        tile_ranges: Int64 tensor with shape (T, 2) containing half-open
+            [start, end) overlap ranges for all image tiles.
+        sorted_means_px: Float32 projected centers with shape (M, 2).
+        sorted_conics: Float32 packed inverse covariances (A, B, C) with
+            shape (M, 3).
+        sorted_colors: Float32 RGB colors with shape (M, 3).
+        sorted_opacities: Float32 activated opacities with shape (M, 1).
+        minimum_alpha: Smallest alpha accepted for blending.
+        maximum_alpha: Upper bound on per-Gaussian alpha.
+        minimum_transmittance: Pixel traversal stops before a contribution
+            would reduce transmittance below this threshold.
+        gaussian_chunk_size: Compile-time number of Gaussians per batch.
+        pixel_batch_size: Compile-time pixels per batch and CUDA block size.
+
+    Returns:
+        Black-background RGB tensor with shape (3, H, W) on the input device,
+        with dtype float32 and no PyTorch autograd connection.
+
+    Raises:
+        TypeError: If attribute dtypes or batch-size types are unsupported.
+        ValueError: If devices, tensor shapes, image dimensions, or batch
+            sizes are incompatible, or enabled autograd requires gradients.
+
+    Note:
+        All inputs must share a device. Attribute rows must be duplicated
+        per Gaussian–tile overlap and ordered front to back within each tile.
+        Range values and attribute contents are assumed valid. CUDA launches
+        use PyTorch's current stream without a device-wide synchronization.
     """
     # Validate launch settings even when this wrapper is called directly.
     RendererConfig(
