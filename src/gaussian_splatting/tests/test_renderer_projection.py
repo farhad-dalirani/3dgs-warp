@@ -164,10 +164,13 @@ def test_splat_tile_coordinates_supports_variable_and_empty_coverage() -> None:
         tile_size=16,
     )
 
-    assert len(covered_tiles) == 3
-    torch.testing.assert_close(covered_tiles[0], torch.tensor([[0, 0], [1, 0]]))
-    assert covered_tiles[1].shape == (0, 2)
-    assert covered_tiles[2].shape == (0, 2)
+    torch.testing.assert_close(covered_tiles.counts, torch.tensor([2, 0, 0]))
+    torch.testing.assert_close(
+        covered_tiles.coordinates[covered_tiles.splat_indices == 0],
+        torch.tensor([[0, 0], [1, 0]]),
+    )
+    assert covered_tiles.coordinates[covered_tiles.splat_indices == 1].shape == (0, 2)
+    assert covered_tiles.coordinates[covered_tiles.splat_indices == 2].shape == (0, 2)
 
 
 def test_splat_tile_coordinates_clips_coverage_to_image_tiles() -> None:
@@ -183,7 +186,7 @@ def test_splat_tile_coordinates_clips_coverage_to_image_tiles() -> None:
     )
 
     torch.testing.assert_close(
-        covered_tiles[0],
+        covered_tiles.coordinates[covered_tiles.splat_indices == 0],
         torch.tensor([[0, 0], [1, 0], [0, 1], [1, 1]]),
     )
 
@@ -330,8 +333,14 @@ def test_prepare_splat_tile_coverage_composes_coverage_stages() -> None:
             ]
         ),
     )
-    torch.testing.assert_close(covered_tiles[0], torch.tensor([[0, 0]]))
-    torch.testing.assert_close(covered_tiles[1], torch.tensor([[0, 0], [1, 0]]))
+    torch.testing.assert_close(
+        covered_tiles.coordinates[covered_tiles.splat_indices == 0],
+        torch.tensor([[0, 0]]),
+    )
+    torch.testing.assert_close(
+        covered_tiles.coordinates[covered_tiles.splat_indices == 1],
+        torch.tensor([[0, 0], [1, 0]]),
+    )
 
 
 def make_camera() -> Camera:
@@ -583,8 +592,11 @@ def test_batched_tile_coverage_matches_grid_enumeration(count, device):
     generator = torch.Generator().manual_seed(123)
     boxes = torch.randint(-50, 80, (count, 4, 2), generator=generator).float()
     actual = splat_tile_coordinates(boxes.to(device), 35, 23, tile_size=8)
-    assert len(actual) == count
-    for box, coordinates in zip(boxes, actual, strict=True):
+    assert actual.counts.shape == (count,)
+    assert actual.coordinates.shape == (actual.splat_indices.numel(), 2)
+    for index, box in enumerate(boxes):
+        coordinates = actual.coordinates[actual.splat_indices == index]
+        assert coordinates.shape[0] == actual.counts[index].item()
         lower = torch.floor(box.amin(dim=0) / 8).tolist()
         upper = torch.floor(box.amax(dim=0) / 8).tolist()
         expected = [

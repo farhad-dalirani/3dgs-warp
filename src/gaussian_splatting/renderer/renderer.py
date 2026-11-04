@@ -2,7 +2,7 @@ import torch
 
 from gaussian_splatting.data.camera import Camera
 from gaussian_splatting.model.gaussian_splatting_model import GaussianSplattingModel
-from gaussian_splatting.renderer.alignment import select_aligned, select_aligned_list
+from gaussian_splatting.renderer.alignment import select_aligned
 from gaussian_splatting.renderer.alpha_blending import gaussian_falloff_2d
 from gaussian_splatting.renderer.culling import Culling
 from gaussian_splatting.renderer.footprints import (
@@ -21,7 +21,6 @@ from gaussian_splatting.renderer.sorting import (
 )
 from gaussian_splatting.renderer.tiling import (
     prepare_splat_tile_coverage,
-    tile_gaussian_pairs_from_coordinates,
 )
 from gaussian_splatting.utils.tiles import tile_id_to_pixel_coordinates
 
@@ -97,12 +96,18 @@ class Renderer:
 
         Raises:
             TypeError: If an intermediate tensor has an unsupported dtype.
-            ValueError: If camera/model tensors or an intermediate shape are
-                incompatible, non-finite, or otherwise invalid.
+            ValueError: If camera/model metadata or intermediate shapes are
+                incompatible. CUDA rendering assumes finite model parameters
+                and skips synchronizing tensor-value checks.
         """
 
         all_means_w = gaussian_model.means_w
-        all_covariances_w = gaussian_model.covariances_w
+        # CUDA intermediates are produced by the renderer itself. Skip value
+        # checks that read device scalars; direct utility calls stay validated.
+        validate_values = not all_means_w.is_cuda
+        all_covariances_w = gaussian_model.compute_covariances_w(
+            validate_values=validate_values
+        )
 
         # Transform Gaussians into camera coordinates.
         all_means_c = transform_gaussian_means_world_to_camera(
@@ -112,7 +117,7 @@ class Renderer:
 
         # Retain original IDs while filtering the aligned camera-space tensors.
         global_gaussian_indices = self.culling.indices_beyond_near_plane(
-            means_c=all_means_c
+            means_c=all_means_c, validate_values=validate_values
         )
         visible_covariances_w = all_covariances_w[global_gaussian_indices]
 
@@ -134,6 +139,7 @@ class Renderer:
             tan_half_fov=camera.tan_half_fov,
             guard_band_factor=self.guard_band_factor,
             minimum_variance_px=self.minimum_variance_px,
+            validate_values=validate_values,
         )
 
         # Remove singular covariances while keeping all projected rows aligned.
@@ -155,7 +161,7 @@ class Renderer:
 
         # Calculate each splat's screen bounds and covered image tiles.
         largest_eigenvalues = largest_eigenvalues_2d(visible_covariances_px)
-        three_sigma_radii, bounding_boxes, covered_tiles = prepare_splat_tile_coverage(
+        _, _, covered_tiles = prepare_splat_tile_coverage(
             means_px=visible_means_px,
             largest_eigenvalues=largest_eigenvalues,
             image_width=camera.width,
@@ -163,36 +169,13 @@ class Renderer:
             tile_size=self.tile_size,
         )
 
-        # Remove off-screen splats while preserving all row alignment.
-        tile_coverage_mask = self.culling.tile_coverage_mask(
-            gaussian_indices=global_gaussian_indices,
-            tile_coordinates_by_splat=covered_tiles,
-        )
-        (
-            global_gaussian_indices,
-            visible_means_px,
-            visible_depths_c,
-            visible_covariances_px,
-            three_sigma_radii,
-            bounding_boxes,
-        ) = select_aligned(
-            tile_coverage_mask,
-            global_gaussian_indices,
-            visible_means_px,
-            visible_depths_c,
-            visible_covariances_px,
-            three_sigma_radii,
-            bounding_boxes,
-        )
-        covered_tiles = select_aligned_list(tile_coverage_mask, covered_tiles)
-
-        # Duplicate global Gaussian IDs for their covered tiles in flat tensors.
+        # Off-screen splats have zero overlaps and never enter the pair array.
+        # Keep projected rows aligned and build pairs directly from device data.
         tile_count_x, tile_count_y = camera.tile_grid_size(self.tile_size)
-        _tile_gaussian_pairs = tile_gaussian_pairs_from_coordinates(
-            gaussian_indices=global_gaussian_indices,
-            tile_coordinates_by_splat=covered_tiles,
-            tile_count_x=tile_count_x,
-            tile_count_y=tile_count_y,
+        tile_x, tile_y = covered_tiles.coordinates.unbind(dim=1)
+        tile_ids = tile_y * tile_count_x + tile_x
+        _tile_gaussian_pairs = torch.stack(
+            (tile_ids, global_gaussian_indices[covered_tiles.splat_indices]), dim=1
         )
 
         # Group pairs by tile and order each tile's Gaussians front to back.
@@ -200,6 +183,7 @@ class Renderer:
             tile_gaussian_pairs=_tile_gaussian_pairs,
             gaussian_indices=global_gaussian_indices,
             depths_c=visible_depths_c,
+            validate_values=validate_values,
         )
         _sorted_tile_gaussian_pairs = _tile_gaussian_pairs[_sort_order]
         _sorted_tile_ids, _sorted_gaussian_indices = _sorted_tile_gaussian_pairs.unbind(
@@ -210,6 +194,7 @@ class Renderer:
         _tile_ranges = tile_ranges_from_sorted_ids(
             sorted_tile_ids=_sorted_tile_ids,
             tile_count=tile_count_x * tile_count_y,
+            validate_values=validate_values,
         )
 
         # Gather projected centers in the same duplicated, front-to-back order.
@@ -281,7 +266,10 @@ class Renderer:
         """
         # Convert each projected covariance once. The resulting packed conics
         # are aligned with every other duplicated, tile-sorted attribute.
-        sorted_conics = invert_covariances_2d(covariances_px=sorted_covariances_px)
+        sorted_conics = invert_covariances_2d(
+            covariances_px=sorted_covariances_px,
+            validate_values=not sorted_covariances_px.is_cuda,
+        )
 
         # Preserve the differentiable reference path for training and non-float32
         # inputs. Warp supplies the fused CUDA forward pass for inference.

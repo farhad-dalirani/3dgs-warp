@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 import torch
 
 from gaussian_splatting.renderer.footprints import (
@@ -7,19 +9,33 @@ from gaussian_splatting.renderer.footprints import (
 from gaussian_splatting.utils.tiles import tile_grid_size
 
 
+@dataclass(frozen=True)
+class TileCoverage:
+    """Flat device tensors for ragged Gaussian–tile overlaps.
+
+    coordinates: (M, 2) row-major (x, y) tile coordinates.
+    splat_indices: (M,) local Gaussian row associated with each overlap.
+    counts: (N,) number of overlaps per Gaussian, including zero for off-screen.
+    """
+
+    coordinates: torch.Tensor
+    splat_indices: torch.Tensor
+    counts: torch.Tensor
+
+
 def splat_tile_coordinates(
     bounding_boxes: torch.Tensor,
     image_width: int,
     image_height: int,
     tile_size: int = 16,
-) -> list[torch.Tensor]:
+) -> TileCoverage:
     """Find the image tiles overlapped by each splat bounding box.
 
     Bounding boxes are clipped to the image's tile grid. Tiles are enumerated
     in row-major order, with coordinates stored as ``(tile_x, tile_y)``. A
     splat whose bounding box is completely outside the image contributes an
-    empty tensor. Coordinates are generated in one flat batch and split into
-    per-splat views; no per-splat GPU launches are needed.
+    zero overlap count. All output tensors stay on the input device; no
+    Python lists or device-to-host copies are used.
 
     Args:
         bounding_boxes: Pixel-space bounding-box corners with shape
@@ -29,10 +45,8 @@ def splat_tile_coordinates(
         tile_size: Width and height of each square tile in pixels.
 
     Returns:
-        One ``torch.int64`` tensor per splat. Each tensor has shape ``(K, 2)``
-        and contains the covered ``(tile_x, tile_y)`` coordinates on the same
-        device as ``bounding_boxes``. ``K`` may differ between splats and may
-        be zero.
+        Flat ``TileCoverage`` tensors on the same device as ``bounding_boxes``.
+        Overlaps are grouped by Gaussian, then ordered by tile row and column.
 
     Raises:
         TypeError: If an image dimension or ``tile_size`` is not an integer.
@@ -57,20 +71,14 @@ def splat_tile_coordinates(
         ),
         dim=1,
     )
-    if bounding_boxes.shape[0] == 0:
-        return []
-
     extents = (maximum_bounds - minimum_bounds + 1).clamp_min(0)
     counts = extents[:, 0] * extents[:, 1]
-    # The list API requires host split sizes. Transfer only counts once, and
-    # pass output_size to avoid another synchronization in repeat_interleave.
-    split_sizes = counts.cpu().tolist()
-    overlap_count = sum(split_sizes)
+    # Variable-size output is allocated by PyTorch without reading counts into
+    # Python. CUDA repeat_interleave may internally synchronize for allocation.
     splat_ids = torch.repeat_interleave(
-        torch.arange(counts.shape[0], device=bounding_boxes.device),
-        counts,
-        output_size=overlap_count,
+        torch.arange(counts.shape[0], device=bounding_boxes.device), counts
     )
+    overlap_count = splat_ids.shape[0]
     starts = counts.cumsum(dim=0) - counts
     local_indices = (
         torch.arange(overlap_count, device=bounding_boxes.device) - starts[splat_ids]
@@ -80,7 +88,7 @@ def splat_tile_coordinates(
     tile_x = minimum_bounds[splat_ids, 0] + local_indices % widths
     tile_y = minimum_bounds[splat_ids, 1] + local_indices // widths
     coordinates = torch.stack((tile_x, tile_y), dim=1)
-    return list(torch.split(coordinates, split_sizes))
+    return TileCoverage(coordinates, splat_ids, counts)
 
 
 def prepare_splat_tile_coverage(
@@ -89,7 +97,7 @@ def prepare_splat_tile_coverage(
     image_width: int,
     image_height: int,
     tile_size: int = 16,
-) -> tuple[torch.Tensor, torch.Tensor, list[torch.Tensor]]:
+) -> tuple[torch.Tensor, torch.Tensor, TileCoverage]:
     """Prepare the screen-space footprint and tile coverage of each splat.
 
     Args:
@@ -103,8 +111,8 @@ def prepare_splat_tile_coverage(
 
     Returns:
         A tuple containing the integer-valued three-sigma radii with shape
-        ``(N,)``, bounding-box corners with shape ``(N, 4, 2)``, and one
-        ``(K, 2)`` covered-tile coordinate tensor per splat.
+        ``(N,)``, bounding-box corners with shape ``(N, 4, 2)``, and a
+        ``TileCoverage`` containing flat coordinates, splat indices, and counts.
 
     Raises:
         TypeError: If an image dimension or ``tile_size`` is not an integer.

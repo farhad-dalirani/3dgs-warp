@@ -32,7 +32,9 @@ class Culling:
         self.near_camera_threshold = near_camera_threshold
         self.determinant_epsilon = determinant_epsilon
 
-    def indices_beyond_near_plane(self, means_c: torch.Tensor) -> torch.Tensor:
+    def indices_beyond_near_plane(
+        self, means_c: torch.Tensor, *, validate_values: bool = True
+    ) -> torch.Tensor:
         """Return indices of Gaussians beyond the camera near plane.
 
         A Gaussian survives when its signed camera-space depth is strictly
@@ -59,7 +61,7 @@ class Culling:
             raise ValueError(
                 f"Expected means_c shape (N, 3), received {tuple(means_c.shape)}"
             )
-        if not torch.isfinite(means_c).all():
+        if validate_values and not torch.isfinite(means_c).all():
             raise ValueError("means_c must contain only finite values")
 
         depths_c = means_c[:, 2]

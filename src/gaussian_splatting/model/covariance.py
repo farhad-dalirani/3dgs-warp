@@ -6,10 +6,14 @@ from gaussian_splatting.utils.geometry import quaternion_to_rotation_matrix
 def build_covariance(
     scales: torch.Tensor,
     qvec: torch.Tensor,
+    *,
+    validate_values: bool = True,
 ) -> torch.Tensor:
     """Build 3D covariance matrices from scales and quaternions.
 
     Args:
+        validate_values: Check tensor values, requiring CUDA synchronization.
+            Set False only for trusted inputs; shape and dtype checks remain.
         scales: Axis scales with shape ``(..., 3)``.
         qvec: Quaternions with shape ``(..., 4)`` in
             ``(qw, qx, qy, qz)`` order.
@@ -40,7 +44,7 @@ def build_covariance(
     if scales.device != qvec.device or scales.dtype != qvec.dtype:
         raise ValueError("Scales and quaternions must use the same device and dtype")
 
-    rotation = quaternion_to_rotation_matrix(qvec)
+    rotation = quaternion_to_rotation_matrix(qvec, validate_values=validate_values)
 
     # L = R @ diag(scales), implemented by scaling columns of R.
     transform = rotation * scales.unsqueeze(-2)
@@ -52,6 +56,8 @@ def build_covariance(
 def build_covariance_from_parameters(
     log_scales: torch.Tensor,
     qvec: torch.Tensor,
+    *,
+    validate_values: bool = True,
 ) -> torch.Tensor:
     """Build covariance from unconstrained logarithmic scale parameters.
 
@@ -59,6 +65,8 @@ def build_covariance_from_parameters(
     value while their activated geometric scales remain strictly positive.
 
     Args:
+        validate_values: Check tensor values, requiring CUDA synchronization.
+            Set False only for trusted inputs; shape and dtype checks remain.
         log_scales: Unconstrained logarithmic axis scales with shape
             ``(..., 3)``.
         qvec: Quaternions with shape ``(..., 4)`` in
@@ -68,4 +76,4 @@ def build_covariance_from_parameters(
         Covariance matrices with shape ``(..., 3, 3)``.
     """
     scales = torch.exp(log_scales)
-    return build_covariance(scales=scales, qvec=qvec)
+    return build_covariance(scales=scales, qvec=qvec, validate_values=validate_values)

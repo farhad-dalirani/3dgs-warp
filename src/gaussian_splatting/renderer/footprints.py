@@ -104,10 +104,14 @@ def splat_bounding_boxes(
 
 def invert_covariances_2d(
     covariances_px: torch.Tensor,
+    *,
+    validate_values: bool = True,
 ) -> torch.Tensor:
     """Convert symmetric pixel-space covariances into packed conics.
 
     Args:
+        validate_values: Check tensor values, requiring CUDA synchronization.
+            Set False only for trusted inputs; shape and dtype checks remain.
         covariances_px: Invertible symmetric covariance matrices with shape
             ``(N, 2, 2)``.
 
@@ -133,7 +137,10 @@ def invert_covariances_2d(
     covariance_xy = covariances_px[:, 0, 1]
     variance_y = covariances_px[:, 1, 1]
     determinant = variance_x * variance_y - covariance_xy.square()
-    if torch.any(~torch.isfinite(determinant) | (determinant == 0)).item():
+    if (
+        validate_values
+        and torch.any(~torch.isfinite(determinant) | (determinant == 0)).item()
+    ):
         raise ValueError("Covariance determinants must be finite and nonzero")
 
     inverse_determinant = determinant.reciprocal()

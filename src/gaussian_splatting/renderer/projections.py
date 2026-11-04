@@ -52,6 +52,8 @@ def project_gaussian_covariances_camera_to_pixels(
     tan_half_fov: torch.Tensor,
     guard_band_factor: float = 1.3,
     minimum_variance_px: float = 0.3,
+    *,
+    validate_values: bool = True,
 ) -> torch.Tensor:
     """Project camera-space Gaussian covariances into pixel space.
 
@@ -65,6 +67,8 @@ def project_gaussian_covariances_camera_to_pixels(
     the perspective Jacobian divides by camera-space depth.
 
     Args:
+        validate_values: Check tensor values, requiring CUDA synchronization.
+            Set False only for trusted inputs; shape and dtype checks remain.
         covariances_c: Camera-space covariance matrices with shape
             ``(N, 3, 3)``.
         means_c: Camera-space Gaussian centers with shape ``(N, 3)``.
@@ -118,7 +122,7 @@ def project_gaussian_covariances_camera_to_pixels(
         for value in (means_c, focal_lengths_px, tan_half_fov)
     ):
         raise ValueError("All inputs must use the same device and dtype")
-    if not torch.all(means_c[:, 2] > 0):
+    if validate_values and not torch.all(means_c[:, 2] > 0):
         raise ValueError("means_c depths must be positive after near-plane culling")
     if not math.isfinite(guard_band_factor) or guard_band_factor <= 0.0:
         raise ValueError("guard_band_factor must be greater than zero")

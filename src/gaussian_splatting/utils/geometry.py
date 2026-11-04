@@ -1,10 +1,14 @@
 import torch
 
 
-def quaternion_to_rotation_matrix(qvec: torch.Tensor) -> torch.Tensor:
+def quaternion_to_rotation_matrix(
+    qvec: torch.Tensor, *, validate_values: bool = True
+) -> torch.Tensor:
     """Convert Hamilton quaternions to rotation matrices.
 
     Args:
+        validate_values: Check tensor values, requiring CUDA synchronization.
+            Set False only for trusted inputs; shape and dtype checks remain.
         qvec: Floating-point tensor with shape ``(..., 4)`` containing
             quaternions in ``(qw, qx, qy, qz)`` order. Quaternions are
             normalized internally.
@@ -27,7 +31,7 @@ def quaternion_to_rotation_matrix(qvec: torch.Tensor) -> torch.Tensor:
         )
 
     norms = torch.linalg.vector_norm(qvec, dim=-1, keepdim=True)
-    if torch.any(norms == 0):
+    if validate_values and torch.any(norms == 0):
         raise ValueError("A zero quaternion does not define a rotation")
 
     qw, qx, qy, qz = (qvec / norms).unbind(dim=-1)
@@ -76,7 +80,7 @@ def compute_camera_to_pixel_jacobian(
         )
     if focal_length.shape != (2,):
         raise ValueError(
-            "Expected focal_length shape (2,), received " f"{tuple(focal_length.shape)}"
+            f"Expected focal_length shape (2,), received {tuple(focal_length.shape)}"
         )
 
     fx, fy = focal_length.unbind(dim=-1)
@@ -150,7 +154,7 @@ def transform_world_points_to_camera(
         )
     if translation.shape != (3,):
         raise ValueError(
-            "Expected translation shape (3,), received " f"{tuple(translation.shape)}"
+            f"Expected translation shape (3,), received {tuple(translation.shape)}"
         )
     if points_w.device != rotation.device:
         raise ValueError(
@@ -200,7 +204,7 @@ def project_camera_points_to_pixels(
         )
     if focal_length.shape != (2,):
         raise ValueError(
-            "Expected focal_length shape (2,), received " f"{tuple(focal_length.shape)}"
+            f"Expected focal_length shape (2,), received {tuple(focal_length.shape)}"
         )
     if principal_point.shape != (2,):
         raise ValueError(

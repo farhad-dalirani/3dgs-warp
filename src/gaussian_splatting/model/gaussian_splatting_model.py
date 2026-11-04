@@ -134,9 +134,14 @@ class GaussianSplattingModel(nn.Module):
         The matrices are derived from the trainable log-scales and
         quaternions, so gradients propagate to both parameters.
         """
+        return self.compute_covariances_w()
+
+    def compute_covariances_w(self, *, validate_values: bool = True) -> torch.Tensor:
+        """Build covariances; trusted CUDA rendering can skip scalar validation."""
         return build_covariance_from_parameters(
             log_scales=self.log_scales,
             qvec=self.quaternions,
+            validate_values=validate_values,
         )
 
     @property

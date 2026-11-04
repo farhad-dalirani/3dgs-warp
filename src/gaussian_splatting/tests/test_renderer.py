@@ -133,3 +133,54 @@ def test_rasterizer_does_not_blend_contribution_that_saturates_pixel() -> None:
         image[:, 0, 0],
         torch.tensor([0.995, 0.0, 0.0]),
     )
+
+
+def test_trusted_render_utilities_do_not_read_device_scalars(monkeypatch) -> None:
+    from gaussian_splatting.model.covariance import build_covariance_from_parameters
+    from gaussian_splatting.renderer.footprints import invert_covariances_2d
+    from gaussian_splatting.renderer.projections import (
+        project_gaussian_covariances_camera_to_pixels,
+    )
+    from gaussian_splatting.renderer.sorting import (
+        sort_gaussians_by_tile_and_depth,
+        tile_ranges_from_sorted_ids,
+    )
+
+    def calculate(validate_values):
+        covariance = build_covariance_from_parameters(
+            torch.zeros((2, 3)),
+            torch.tensor([[1.0, 0.0, 0.0, 0.0]]).repeat(2, 1),
+            validate_values=validate_values,
+        )
+        means = torch.tensor([[0.0, 0.0, 2.0], [1.0, 0.0, 3.0]])
+        selected = create_renderer().culling.indices_beyond_near_plane(
+            means, validate_values=validate_values
+        )
+        projected = project_gaussian_covariances_camera_to_pixels(
+            covariance,
+            means,
+            torch.ones(2),
+            torch.ones(2),
+            validate_values=validate_values,
+        )
+        conics = invert_covariances_2d(projected, validate_values=validate_values)
+        pairs = torch.tensor([[1, 0], [0, 1], [0, 0]])
+        order = sort_gaussians_by_tile_and_depth(
+            pairs, selected, means[:, 2], validate_values=validate_values
+        )
+        ranges = tile_ranges_from_sorted_ids(
+            pairs[order, 0].contiguous(), 3, validate_values=validate_values
+        )
+        return covariance, conics, order, ranges
+
+    expected = calculate(True)
+
+    def reject_scalar_read(*args, **kwargs):
+        raise AssertionError("Render utility attempted to read a tensor into Python")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(torch.Tensor, "item", reject_scalar_read)
+        patch.setattr(torch.Tensor, "__bool__", reject_scalar_read)
+        actual = calculate(False)
+    for result, reference in zip(actual, expected, strict=True):
+        torch.testing.assert_close(result, reference)

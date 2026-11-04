@@ -4,10 +4,14 @@ import torch
 def tile_ranges_from_sorted_ids(
     sorted_tile_ids: torch.Tensor,
     tile_count: int,
+    *,
+    validate_values: bool = True,
 ) -> torch.Tensor:
     """Build half-open ranges into a tile-sorted Gaussian array.
 
     Args:
+        validate_values: Check tensor values, requiring CUDA synchronization.
+            Set False only for trusted inputs; shape and dtype checks remain.
         sorted_tile_ids: Nondecreasing tile IDs with shape ``(M,)`` and dtype
             ``torch.int64``.
         tile_count: Total number of tiles, including empty tiles.
@@ -34,7 +38,7 @@ def tile_ranges_from_sorted_ids(
         )
     if tile_count <= 0:
         raise ValueError("tile_count must be greater than zero")
-    if sorted_tile_ids.numel() > 0:
+    if validate_values and sorted_tile_ids.numel() > 0:
         if (
             torch.any(sorted_tile_ids < 0).item()
             or torch.any(sorted_tile_ids >= tile_count).item()
@@ -43,9 +47,10 @@ def tile_ranges_from_sorted_ids(
         if torch.any(sorted_tile_ids[1:] < sorted_tile_ids[:-1]).item():
             raise ValueError("sorted_tile_ids must be sorted in nondecreasing order")
 
-    counts = torch.bincount(sorted_tile_ids, minlength=tile_count)
-    ends = torch.cumsum(counts, dim=0)
-    starts = ends - counts
+    # Fixed-size search avoids bincount determining its output length on CUDA.
+    tiles = torch.arange(tile_count, device=sorted_tile_ids.device)
+    starts = torch.searchsorted(sorted_tile_ids, tiles, right=False)
+    ends = torch.searchsorted(sorted_tile_ids, tiles, right=True)
     return torch.stack((starts, ends), dim=1)
 
 
@@ -53,6 +58,8 @@ def sort_gaussians_by_tile_and_depth(
     tile_gaussian_pairs: torch.Tensor,
     gaussian_indices: torch.Tensor,
     depths_c: torch.Tensor,
+    *,
+    validate_values: bool = True,
 ) -> torch.Tensor:
     """Return the order that groups pairs by tile and increasing camera depth.
 
@@ -62,6 +69,8 @@ def sort_gaussians_by_tile_and_depth(
     64-bit ``(tile_id, depth_bits)`` key is constructed.
 
     Args:
+        validate_values: Check tensor values, requiring CUDA synchronization.
+            Set False only for trusted inputs; shape and dtype checks remain.
         tile_gaussian_pairs: Integer tensor with shape ``(M, 2)``. Its columns
             contain row-major tile IDs and global Gaussian IDs, respectively.
         gaussian_indices: Unique global Gaussian IDs with shape ``(N,)``.
@@ -101,20 +110,27 @@ def sort_gaussians_by_tile_and_depth(
 
     tile_ids, pair_gaussian_ids = tile_gaussian_pairs.unbind(dim=1)
     pair_gaussian_ids = pair_gaussian_ids.contiguous()
-    if torch.any(tile_ids < 0).item() or torch.any(tile_ids >= 2**31).item():
+    if validate_values and (
+        torch.any(tile_ids < 0).item() or torch.any(tile_ids >= 2**31).item()
+    ):
         raise ValueError("Tile IDs must lie in the range [0, 2**31)")
     if gaussian_indices.numel() == 0:
         raise ValueError("Pairs cannot reference an empty Gaussian-index tensor")
-    if not torch.isfinite(depths_c).all().item() or torch.any(depths_c <= 0).item():
+    if validate_values and (
+        not torch.isfinite(depths_c).all().item() or torch.any(depths_c <= 0).item()
+    ):
         raise ValueError("depths_c must contain only positive, finite values")
 
     sorted_ids, sorted_positions = torch.sort(gaussian_indices)
-    if torch.any(sorted_ids[1:] == sorted_ids[:-1]).item():
+    if validate_values and torch.any(sorted_ids[1:] == sorted_ids[:-1]).item():
         raise ValueError("gaussian_indices must contain unique global IDs")
 
     pair_positions = torch.searchsorted(sorted_ids, pair_gaussian_ids)
     bounded_positions = pair_positions.clamp(max=sorted_ids.numel() - 1)
-    if torch.any(sorted_ids[bounded_positions] != pair_gaussian_ids).item():
+    if (
+        validate_values
+        and torch.any(sorted_ids[bounded_positions] != pair_gaussian_ids).item()
+    ):
         raise ValueError("A pair references a Gaussian absent from gaussian_indices")
 
     pair_depths = depths_c[sorted_positions[bounded_positions]]
