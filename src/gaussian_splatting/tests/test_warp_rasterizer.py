@@ -5,9 +5,11 @@ import torch
 import warp as wp
 
 from gaussian_splatting.config import RendererConfig
+from gaussian_splatting.renderer.alpha_blending import gaussian_falloff_2d
 from gaussian_splatting.renderer.factory import create_renderer
 from gaussian_splatting.renderer.footprints import invert_covariances_2d
 from gaussian_splatting.renderer.kernels import rasterize_warp
+from gaussian_splatting.utils.tiles import tile_id_to_pixel_coordinates
 
 
 @pytest.mark.parametrize("tile_size,count", [(1, 2), (2, 0), (4, 259), (17, 3)])
@@ -54,7 +56,8 @@ def test_warp_matches_reference(
     if count > 256:
         ranges[0, 1] = 257
         ranges[1] = torch.tensor([257, count], device=device)
-    expected = renderer.rasterizer(
+    expected = reference_rasterizer(
+        renderer,
         width,
         height,
         ranges.cpu(),
@@ -79,3 +82,103 @@ def test_warp_matches_reference(
         pixel_batch_size=batch_sizes[1],
     )
     torch.testing.assert_close(actual.cpu(), expected, rtol=2e-5, atol=2e-6)
+
+
+def reference_rasterizer(
+    self,
+    image_width,
+    image_height,
+    tile_ranges,
+    sorted_means_px,
+    sorted_covariances_px,
+    sorted_colors,
+    sorted_opacities,
+):
+    """Independent test oracle for the Warp compositing rules."""
+    sorted_conics = invert_covariances_2d(sorted_covariances_px)
+    # A zero-initialized canvas implements a fixed black background.
+    canvas = sorted_means_px.new_zeros(
+        size=(3, image_height, image_width),
+    )
+    num_tiles = tile_ranges.shape[0]
+
+    for tile_id in range(num_tiles):
+        # Select this tile's front-to-back Gaussian interval. Empty tiles
+        # retain their zero-valued background pixels.
+        start = tile_ranges[tile_id, 0].item()
+        end = tile_ranges[tile_id, 1].item()
+        if start == end:
+            continue
+
+        # Evaluate all pixels in the tile as one small tensor batch. Edge
+        # tiles are automatically clipped to the image dimensions.
+        pixels_xy = tile_id_to_pixel_coordinates(
+            tile_id=tile_id,
+            image_width=image_width,
+            image_height=image_height,
+            tile_size=self.tile_size,
+            device=sorted_means_px.device,
+        ).to(dtype=sorted_means_px.dtype)
+        pixel_count = pixels_xy.shape[0]
+
+        # Accumulate premultiplied color and remaining visibility for each
+        # pixel independently. Inactive pixels have saturated and no longer
+        # inspect farther Gaussians.
+        tile_colors = sorted_colors.new_zeros((pixel_count, 3))
+        transmittance = sorted_opacities.new_ones((pixel_count,))
+        active = torch.ones(
+            (pixel_count,),
+            dtype=torch.bool,
+            device=sorted_means_px.device,
+        )
+
+        for gaussian_index in range(start, end):
+            # Evaluate the current Gaussian footprint at every tile pixel.
+            power, gaussian_weight = gaussian_falloff_2d(
+                pixels_xy=pixels_xy,
+                mean_px=sorted_means_px[gaussian_index],
+                conic=sorted_conics[gaussian_index],
+            )
+            opacity = sorted_opacities[gaussian_index].squeeze()
+            alpha = torch.clamp_max(
+                opacity * gaussian_weight,
+                self.maximum_alpha,
+            )
+
+            # Match the reference acceptance rules: ignore invalid
+            # positive powers, negligible alpha, and already-finished
+            # pixels.
+            eligible = active & (power <= 0.0) & (alpha >= self.minimum_alpha)
+
+            # The reference rasterizer tests the candidate transmittance
+            # before blending. A contribution that crosses the saturation
+            # threshold terminates that pixel but is not added to its color.
+            candidate_transmittance = transmittance * (1.0 - alpha)
+            saturates = eligible & (
+                candidate_transmittance < self.minimum_transmittance
+            )
+            contributes = eligible & ~saturates
+            effective_alpha = torch.where(contributes, alpha, 0.0)
+
+            # Front-to-back compositing: C += T * alpha * color.
+            tile_colors = (
+                tile_colors
+                + (transmittance * effective_alpha).unsqueeze(1)
+                * sorted_colors[gaussian_index]
+            )
+            transmittance = torch.where(
+                contributes,
+                candidate_transmittance,
+                transmittance,
+            )
+
+            # Pixels that saturated above no longer process farther splats.
+            active = active & ~saturates
+            if not torch.any(active).item():
+                break
+
+        # Scatter this tile's pixel batch back into the channel-first image.
+        pixel_x, pixel_y = pixels_xy.to(dtype=torch.int64).unbind(dim=1)
+        canvas[:, pixel_y, pixel_x] = tile_colors.mT
+
+    return canvas

@@ -405,7 +405,7 @@ def rasterize_warp(
     if torch.is_grad_enabled() and any(t.requires_grad for t in attributes):
         raise ValueError(
             "Warp rasterization is forward-only; "
-            "use the PyTorch rasterizer for gradients"
+            "use torch.no_grad() for forward rendering"
         )
     if image_width <= 0 or image_height <= 0 or tile_size <= 0:
         raise ValueError("Image dimensions and tile_size must be positive")
