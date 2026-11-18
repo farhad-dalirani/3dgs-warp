@@ -147,7 +147,7 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
 
         Args:
             attributes: Float32 array with shape (M, K), where M counts sorted
-                Gaussian–tile overlaps and K counts attribute components.
+                Gaussian-tile overlaps and K counts attribute components.
             batch_start: First Gaussian overlap row to load.
             column: Attribute component index within [0, K).
 
@@ -228,9 +228,11 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
 
         Args:
             canvas: Writable float32 RGB array with shape (3, H, W).
-            final_transmittance: Per-pixel remaining transmittance, or an empty array.
-            last_contributor: Per-pixel 1-based position in the tile range of
-                the last blended Gaussian, with 0 for no contribution.
+            final_transmittance: Writable float32 array with shape (H, W) for
+                remaining transmittance, or shape (0, 0) to skip both buffers.
+            last_contributor: Writable int32 array with the same shape as
+                final_transmittance. Stores the 1-based position in the tile
+                range of the last blended Gaussian, with 0 for no contribution.
             image_width: Output width W in pixels.
             image_height: Output height H in pixels.
             tile_size: Width and height of a square image tile in pixels.
@@ -505,7 +507,34 @@ def rasterizer_backward_wp(
     grad_colors: wp.array2d[wp.float32],
     grad_opacities: wp.array2d[wp.float32],
 ):
-    """Replay each pixel's accepted prefix in reverse and sum overlap gradients."""
+    """Traverse each pixel's contributing Gaussians in reverse.
+
+    Args:
+        grad_canvas: Float32 upstream RGB gradient with shape (3, H, W).
+        tile_ranges: Int64 array with shape (T, 2) of half-open sorted overlap
+            ranges for the T image tiles.
+        means: Float32 projected centers with shape (M, 2) for M overlaps.
+        conics: Float32 packed inverse covariance coefficients (A, B, C) with
+            shape (M, 3).
+        colors: Float32 RGB colors with shape (M, 3).
+        opacities: Float32 activated opacities with shape (M, 1).
+        final_transmittance: Float32 remaining transmittance from the forward
+            pass, with shape (H, W).
+        last_contributor: Int32 array with shape (H, W) of 1-based positions
+            within each pixel's tile range, with 0 for no contribution.
+        tile_size: Width and height of each square image tile in pixels.
+        tile_cols: Number of tile columns, including any partial edge tile.
+        minimum_alpha: Smallest alpha accepted during the forward pass.
+        maximum_alpha: Upper bound applied to alpha during the forward pass.
+        grad_means: Zero-initialized float32 output shaped like means.
+        grad_conics: Zero-initialized float32 output shaped like conics.
+        grad_colors: Zero-initialized float32 output shaped like colors.
+        grad_opacities: Zero-initialized float32 output shaped like opacities.
+
+    Note:
+        Launch over (H, W) with one thread per pixel. Threads atomically
+        accumulate into the four gradient buffers by sorted overlap row.
+    """
     y, x = wp.tid()
     count = last_contributor[y, x]
     if count == 0:
@@ -597,7 +626,33 @@ def rasterize_warp_backward(
     minimum_alpha: float,
     maximum_alpha: float,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Return gradients for sorted means, conics, colors, and opacities."""
+    """Launch the Warp kernel for first-order rasterization gradients.
+
+    Args:
+        grad_canvas: Float32 upstream RGB gradient with shape (3, H, W).
+        tile_ranges: Int64 tensor with shape (T, 2) of half-open sorted overlap
+            ranges for the T image tiles.
+        means: Float32 projected centers with shape (M, 2) for M overlaps.
+        conics: Float32 packed inverse covariance coefficients (A, B, C) with
+            shape (M, 3).
+        colors: Float32 RGB colors with shape (M, 3).
+        opacities: Float32 activated opacities with shape (M, 1).
+        final_transmittance: Float32 remaining transmittance from the forward
+            pass, with shape (H, W).
+        last_contributor: Int32 tensor with shape (H, W) of 1-based positions
+            within each pixel's tile range, with 0 for no contribution.
+        tile_size: Width and height of each square image tile in pixels.
+        minimum_alpha: Smallest alpha accepted during the forward pass.
+        maximum_alpha: Upper bound applied to alpha during the forward pass.
+
+    Returns:
+        A tuple of float32 gradients for means, conics, colors, and opacities,
+        in that order. Each gradient has the shape and device of its input.
+
+    Note:
+        All inputs must share a device and correspond to the same forward
+        pass. CUDA launches use PyTorch's current stream.
+    """
     grad_means = means.new_zeros(means.shape)
     grad_conics = conics.new_zeros(conics.shape)
     grad_colors = colors.new_zeros(colors.shape)

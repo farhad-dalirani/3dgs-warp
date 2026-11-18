@@ -5,7 +5,9 @@ from gaussian_splatting.renderer.kernels import rasterize_warp, rasterize_warp_b
 
 
 class RasterizerFunction(torch.autograd.Function):
-    """Connect the Warp rasterizer to PyTorch's autograd graph."""
+    """
+    Rasterize tile-sorted Gaussians with first-order PyTorch gradients.
+    """
 
     @staticmethod
     def forward(
@@ -24,6 +26,37 @@ class RasterizerFunction(torch.autograd.Function):
         gaussian_chunk_size: int,
         pixel_batch_size: int,
     ) -> torch.Tensor:
+        """Render an RGB image and save per-pixel state for backpropagation.
+
+        Args:
+            ctx: PyTorch autograd context for saving inputs and forward state.
+            image_width: Output image width in pixels.
+            image_height: Output image height in pixels.
+            tile_size: Width and height of each square image tile in pixels.
+            tile_ranges: Int64 tensor with shape (T, 2) of half-open ranges
+                into the sorted overlap rows for the T image tiles.
+            sorted_means_px: Float32 projected centers with shape (M, 2).
+            sorted_conics: Float32 packed inverse covariance coefficients
+                (A, B, C) with shape (M, 3).
+            sorted_colors: Float32 RGB colors with shape (M, 3).
+            sorted_opacities: Float32 activated opacities with shape (M, 1).
+            minimum_alpha: Smallest alpha retained for blending.
+            maximum_alpha: Upper bound applied to alpha before blending.
+            minimum_transmittance: Cutoff below which a candidate contribution
+                ends blending for the pixel.
+            gaussian_chunk_size: Number of Gaussians evaluated per Warp batch.
+            pixel_batch_size: Number of pixels per Warp batch and CUDA threads
+                per block.
+
+        Returns:
+            A float32 black-background RGB tensor with shape
+            (3, image_height, image_width) on the input device.
+
+        Note:
+            M counts Gaussian-tile overlaps. Rows are grouped by tile and
+            ordered front to back. When an input needs gradients, the context
+            saves each pixel's final transmittance and last contributor.
+        """
         backward_buffers = None
         if any(ctx.needs_input_grad):
             shape = (image_height, image_width)
@@ -66,6 +99,20 @@ class RasterizerFunction(torch.autograd.Function):
     @staticmethod
     @once_differentiable
     def backward(ctx, grad_output: torch.Tensor):
+        """Compute first-order gradients for the sorted Gaussian attributes.
+
+        Args:
+            ctx: PyTorch autograd context holding the saved inputs and
+                per-pixel forward state.
+            grad_output: Upstream RGB gradient with shape
+                (3, image_height, image_width).
+
+        Returns:
+            A 13-element tuple in forward argument order, excluding ctx.
+            The entries for means, conics, colors, and opacities are tensors
+            shaped like their inputs when gradients are required. All other
+            entries are None.
+        """
         gradients = rasterize_warp_backward(
             grad_output,
             *ctx.saved_tensors,
