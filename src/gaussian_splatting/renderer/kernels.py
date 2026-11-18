@@ -209,6 +209,8 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
     @wp.kernel(enable_backward=False)
     def rasterizer_wp(
         canvas: wp.array3d[wp.float32],
+        final_transmittance: wp.array2d[wp.float32],
+        last_contributor: wp.array2d[wp.int32],
         image_width: int,
         image_height: int,
         tile_size: int,
@@ -226,6 +228,9 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
 
         Args:
             canvas: Writable float32 RGB array with shape (3, H, W).
+            final_transmittance: Per-pixel remaining transmittance, or an empty array.
+            last_contributor: Per-pixel 1-based position in the tile range of
+                the last blended Gaussian, with 0 for no contribution.
             image_width: Output width W in pixels.
             image_height: Output height H in pixels.
             tile_size: Width and height of a square image tile in pixels.
@@ -268,6 +273,7 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
                 and x < image_width
             )
             transmittance = float(1.0)
+            last_position = int(0)
             color = wp.vec3(0.0)
             # Pixel positions are unchanged across Gaussian batches.
             pixel_pairs = make_pixel_pairs_wp(pixel_base, tile_i, tile_j, tile_size)
@@ -330,6 +336,7 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
                             else:
                                 color = color + transmittance * alpha * rgb
                                 transmittance = candidate
+                                last_position = batch_start - start + g + 1
                 batch_start = batch_start + gaussian_chunk_size
             if (
                 pixel_local < tile_size * tile_size
@@ -339,6 +346,9 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
                 canvas[0, y, x] = color[0]
                 canvas[1, y, x] = color[1]
                 canvas[2, y, x] = color[2]
+                if final_transmittance.shape[0] != 0:
+                    final_transmittance[y, x] = transmittance
+                    last_contributor[y, x] = last_position
 
     return rasterizer_wp
 
@@ -357,6 +367,8 @@ def rasterize_warp(
     minimum_transmittance: float,
     gaussian_chunk_size: int = RendererConfig.gaussian_chunk_size,
     pixel_batch_size: int = RendererConfig.pixel_batch_size,
+    *,
+    backward_buffers: tuple[torch.Tensor, torch.Tensor] | None = None,
 ) -> torch.Tensor:
     """Rasterize tile-sorted PyTorch tensors with the forward-only Warp kernel.
 
@@ -377,6 +389,9 @@ def rasterize_warp(
             would reduce transmittance below this threshold.
         gaussian_chunk_size: Compile-time number of Gaussians per batch.
         pixel_batch_size: Compile-time pixels per batch and CUDA block size.
+        backward_buffers: Optional writable contiguous (H, W) tensors on the
+            input device for float32 final transmittance and int32 last
+            contributor position, respectively.
 
     Returns:
         Black-background RGB tensor with shape (3, H, W) on the input device,
@@ -422,6 +437,24 @@ def rasterize_warp(
     if tile_ranges.dtype != torch.int64 or tile_ranges.shape != (rows * cols, 2):
         raise ValueError("tile_ranges must be int64 with shape (number of tiles, 2)")
     canvas = sorted_means_px.new_zeros((3, image_height, image_width))
+
+    if backward_buffers is None:
+        final_transmittance = canvas.new_empty((0, 0))
+        last_contributor = canvas.new_empty((0, 0), dtype=torch.int32)
+    else:
+        final_transmittance, last_contributor = backward_buffers
+        for buffer, dtype in (
+            (final_transmittance, torch.float32),
+            (last_contributor, torch.int32),
+        ):
+            if (
+                buffer.shape != (image_height, image_width)
+                or buffer.device != canvas.device
+                or buffer.dtype != dtype
+                or not buffer.is_contiguous()
+            ):
+                raise ValueError("Invalid Warp rasterizer backward buffer")
+
     wp.init()
     arrays = [
         wp.from_torch(t.contiguous(), requires_grad=False)
@@ -435,6 +468,8 @@ def rasterize_warp(
         dim=(rows, cols),
         inputs=[
             wp.from_torch(canvas),
+            wp.from_torch(final_transmittance, requires_grad=False),
+            wp.from_torch(last_contributor, requires_grad=False),
             image_width,
             image_height,
             tile_size,

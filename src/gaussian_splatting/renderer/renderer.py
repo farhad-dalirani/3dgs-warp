@@ -8,13 +8,13 @@ from gaussian_splatting.renderer.footprints import (
     invert_covariances_2d,
     largest_eigenvalues_2d,
 )
-from gaussian_splatting.renderer.kernels import rasterize_warp
 from gaussian_splatting.renderer.projections import (
     project_gaussian_covariances_camera_to_pixels,
     project_gaussian_means_camera_to_pixels,
     transform_gaussian_covariances_world_to_camera,
     transform_gaussian_means_world_to_camera,
 )
+from gaussian_splatting.renderer.rasterizer import RasterizerFunction
 from gaussian_splatting.renderer.sorting import (
     sort_gaussians_by_tile_and_depth,
     tile_ranges_from_sorted_ids,
@@ -259,9 +259,9 @@ class Renderer:
             dtype of ``sorted_means_px``.
 
         Note:
-            Uses the forward-only Warp rasterizer on CPU and CUDA. Attributes
-            must be float32. Use torch.no_grad() for inputs requiring gradients;
-            the output has no PyTorch autograd connection.
+            Uses the Warp rasterizer on CPU and CUDA with float32 attributes.
+            The output participates in PyTorch autograd. Backpropagation raises
+            NotImplementedError until a manual Warp backward pass is supplied.
         """
         # Convert each projected covariance once. The resulting packed conics
         # are aligned with every other duplicated, tile-sorted attribute.
@@ -270,7 +270,7 @@ class Renderer:
             validate_values=not sorted_covariances_px.is_cuda,
         )
 
-        return rasterize_warp(
+        return RasterizerFunction.apply(
             image_width,
             image_height,
             self.tile_size,
@@ -282,6 +282,6 @@ class Renderer:
             self.minimum_alpha,
             self.maximum_alpha,
             self.minimum_transmittance,
-            gaussian_chunk_size=self.gaussian_chunk_size,
-            pixel_batch_size=self.pixel_batch_size,
+            self.gaussian_chunk_size,
+            self.pixel_batch_size,
         )
