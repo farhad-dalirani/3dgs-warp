@@ -84,6 +84,57 @@ def test_warp_matches_reference(
     torch.testing.assert_close(actual.cpu(), expected, rtol=2e-5, atol=2e-6)
 
 
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param(
+            "cuda",
+            marks=pytest.mark.skipif(
+                not torch.cuda.is_available(), reason="CUDA unavailable"
+            ),
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "maximum_alpha,minimum_transmittance", [(0.8, 0.08), (1.0, 0.0)]
+)
+def test_warp_backward_matches_reference(
+    device, maximum_alpha, minimum_transmittance, monkeypatch
+):
+    monkeypatch.setattr(
+        wp.config, "kernel_cache_dir", "/tmp/gaussian-splatting-warp-cache"
+    )
+    renderer = create_renderer(
+        RendererConfig(
+            tile_size=2,
+            minimum_alpha=0.05,
+            maximum_alpha=maximum_alpha,
+            minimum_transmittance=minimum_transmittance,
+            gaussian_chunk_size=3,
+        )
+    )
+    means = torch.tensor(
+        [[0.3, 0.1], [0.2, 0.5], [0.0, 0.0], [0.2, 0.3], [0.1, 0.2]],
+        device=device,
+    )
+    covariances = torch.tensor([[2.0, 0.3], [0.3, 1.0]], device=device).repeat(5, 1, 1)
+    colors = torch.linspace(0.1, 0.9, 15, device=device).reshape(5, 3)
+    opacities = torch.tensor([[0.6], [0.01], [1.0], [0.75], [0.4]], device=device)
+    inputs = tuple(t.requires_grad_() for t in (means, covariances, colors, opacities))
+    ranges = torch.tensor([[0, 5], [5, 5]], device=device)
+    actual = renderer.rasterizer(3, 2, ranges, *inputs)
+    expected = reference_rasterizer(renderer, 3, 2, ranges, *inputs)
+    grad_canvas = (
+        torch.linspace(-0.5, 0.5, 18, device=device).reshape(2, 3, 3).permute(2, 0, 1)
+    )
+
+    actual_grads = torch.autograd.grad(actual, inputs, grad_canvas)
+    expected_grads = torch.autograd.grad(expected, inputs, grad_canvas)
+    torch.testing.assert_close(actual, expected, rtol=2e-5, atol=2e-6)
+    torch.testing.assert_close(actual_grads, expected_grads, rtol=5e-5, atol=2e-6)
+
+
 def reference_rasterizer(
     self,
     image_width,

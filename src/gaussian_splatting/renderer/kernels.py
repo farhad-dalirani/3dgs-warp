@@ -1,4 +1,4 @@
-"""Cooperative, forward-only Warp rasterization of tile-sorted Gaussians."""
+"""Warp rasterization of tile-sorted Gaussians and its first-order adjoint."""
 
 from functools import lru_cache
 
@@ -484,3 +484,148 @@ def rasterize_warp(
         stream=stream,
     )
     return canvas
+
+
+@wp.kernel(enable_backward=False)
+def rasterizer_backward_wp(
+    grad_canvas: wp.array3d[wp.float32],
+    tile_ranges: wp.array2d[wp.int64],
+    means: wp.array2d[wp.float32],
+    conics: wp.array2d[wp.float32],
+    colors: wp.array2d[wp.float32],
+    opacities: wp.array2d[wp.float32],
+    final_transmittance: wp.array2d[wp.float32],
+    last_contributor: wp.array2d[wp.int32],
+    tile_size: int,
+    tile_cols: int,
+    minimum_alpha: float,
+    maximum_alpha: float,
+    grad_means: wp.array2d[wp.float32],
+    grad_conics: wp.array2d[wp.float32],
+    grad_colors: wp.array2d[wp.float32],
+    grad_opacities: wp.array2d[wp.float32],
+):
+    """Replay each pixel's accepted prefix in reverse and sum overlap gradients."""
+    y, x = wp.tid()
+    count = last_contributor[y, x]
+    if count == 0:
+        return
+
+    tile = (y // tile_size) * tile_cols + x // tile_size
+    start = int(tile_ranges[tile, 0])
+    end = start + count
+    pixel = wp.vec2(float(x), float(y))
+    grad_rgb = wp.vec3(grad_canvas[0, y, x], grad_canvas[1, y, x], grad_canvas[2, y, x])
+    transmittance = final_transmittance[y, x]
+
+    # With a zero cutoff, a fully opaque splat or underflow can make the
+    # saved transmittance zero. Replay up to that row to recover its incoming T.
+    zero_row = int(-1)
+    before_zero = float(1.0)
+    if transmittance == 0.0:
+        for row in range(start, end):
+            evaluation = gaussian_power_alpha_wp(
+                pixel,
+                means[row, 0],
+                means[row, 1],
+                conics[row, 0],
+                conics[row, 1],
+                conics[row, 2],
+                opacities[row, 0],
+                maximum_alpha,
+            )
+            if evaluation[0] <= 0.0 and evaluation[1] >= minimum_alpha:
+                next_transmittance = before_zero * (1.0 - evaluation[1])
+                if next_transmittance == 0.0:
+                    zero_row = row
+                    break
+                before_zero = next_transmittance
+
+    behind = wp.vec3(0.0)
+    for row in range(end - 1, start - 1, -1):
+        mean = wp.vec2(means[row, 0], means[row, 1])
+        conic = wp.vec3(conics[row, 0], conics[row, 1], conics[row, 2])
+        power, weight = gaussian_falloff_2d_wp(pixel, mean, conic)
+        raw_alpha = opacities[row, 0] * weight
+        alpha = wp.min(maximum_alpha, raw_alpha)
+        if power <= 0.0 and alpha >= minimum_alpha:
+            remaining = 1.0 - alpha
+            if row == zero_row:
+                transmittance = before_zero
+            elif row < zero_row or zero_row == -1:
+                transmittance = transmittance / remaining
+
+            rgb = wp.vec3(colors[row, 0], colors[row, 1], colors[row, 2])
+            color_scale = transmittance * alpha
+            for channel in range(3):
+                wp.atomic_add(
+                    grad_colors, row, channel, color_scale * grad_rgb[channel]
+                )
+
+            # Match torch.clamp_max: saturated alpha has zero derivative above
+            # the cap, and passes the incoming derivative at equality.
+            if raw_alpha <= maximum_alpha:
+                grad_alpha = transmittance * wp.dot(grad_rgb, rgb - behind)
+                wp.atomic_add(grad_opacities, row, 0, grad_alpha * weight)
+                grad_power = grad_alpha * raw_alpha
+                delta = pixel - mean
+                dx = delta[0]
+                dy = delta[1]
+                wp.atomic_add(
+                    grad_means, row, 0, grad_power * (conic[0] * dx + conic[1] * dy)
+                )
+                wp.atomic_add(
+                    grad_means, row, 1, grad_power * (conic[1] * dx + conic[2] * dy)
+                )
+                wp.atomic_add(grad_conics, row, 0, -0.5 * grad_power * dx * dx)
+                wp.atomic_add(grad_conics, row, 1, -grad_power * dx * dy)
+                wp.atomic_add(grad_conics, row, 2, -0.5 * grad_power * dy * dy)
+
+            behind = alpha * rgb + remaining * behind
+
+
+def rasterize_warp_backward(
+    grad_canvas: torch.Tensor,
+    tile_ranges: torch.Tensor,
+    means: torch.Tensor,
+    conics: torch.Tensor,
+    colors: torch.Tensor,
+    opacities: torch.Tensor,
+    final_transmittance: torch.Tensor,
+    last_contributor: torch.Tensor,
+    tile_size: int,
+    minimum_alpha: float,
+    maximum_alpha: float,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Return gradients for sorted means, conics, colors, and opacities."""
+    grad_means = means.new_zeros(means.shape)
+    grad_conics = conics.new_zeros(conics.shape)
+    grad_colors = colors.new_zeros(colors.shape)
+    grad_opacities = opacities.new_zeros(opacities.shape)
+    gradients = grad_means, grad_conics, grad_colors, grad_opacities
+    height, width = final_transmittance.shape
+    tile_cols = (width + tile_size - 1) // tile_size
+    tensors = (
+        grad_canvas,
+        tile_ranges,
+        means,
+        conics,
+        colors,
+        opacities,
+        final_transmittance,
+        last_contributor,
+    )
+    inputs = [wp.from_torch(t.contiguous(), requires_grad=False) for t in tensors]
+    outputs = [wp.from_torch(t, requires_grad=False) for t in gradients]
+    stream = None
+    if means.is_cuda:
+        stream = wp.stream_from_torch(torch.cuda.current_stream(means.device))
+    wp.launch(
+        rasterizer_backward_wp,
+        dim=(height, width),
+        inputs=[*inputs, tile_size, tile_cols, minimum_alpha, maximum_alpha],
+        outputs=outputs,
+        device=wp.device_from_torch(means.device),
+        stream=stream,
+    )
+    return gradients

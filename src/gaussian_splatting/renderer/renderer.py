@@ -260,8 +260,7 @@ class Renderer:
 
         Note:
             Uses the Warp rasterizer on CPU and CUDA with float32 attributes.
-            The output participates in PyTorch autograd. Backpropagation raises
-            NotImplementedError until a manual Warp backward pass is supplied.
+            Supports first-order PyTorch gradients for the Gaussian attributes.
         """
         # Convert each projected covariance once. The resulting packed conics
         # are aligned with every other duplicated, tile-sorted attribute.

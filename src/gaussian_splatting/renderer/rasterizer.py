@@ -1,6 +1,7 @@
 import torch
+from torch.autograd.function import once_differentiable
 
-from gaussian_splatting.renderer.kernels import rasterize_warp
+from gaussian_splatting.renderer.kernels import rasterize_warp, rasterize_warp_backward
 
 
 class RasterizerFunction(torch.autograd.Function):
@@ -57,21 +58,36 @@ class RasterizerFunction(torch.autograd.Function):
                 sorted_opacities,
                 *backward_buffers,
             )
-        ctx.image_width = image_width
-        ctx.image_height = image_height
         ctx.tile_size = tile_size
         ctx.minimum_alpha = minimum_alpha
         ctx.maximum_alpha = maximum_alpha
-        ctx.minimum_transmittance = minimum_transmittance
-        ctx.gaussian_chunk_size = gaussian_chunk_size
-        ctx.pixel_batch_size = pixel_batch_size
         return canvas
 
     @staticmethod
+    @once_differentiable
     def backward(ctx, grad_output: torch.Tensor):
-        # The final two saved tensors hold final transmittance and the 1-based
-        # last contributor position within each pixel's tile range.
-        # Launch the manual Warp backward kernel with grad_output and the saved
-        # inputs. Return one entry per forward argument, in the same order.
-        # Only means, conics, colors, and opacities receive gradients.
-        raise NotImplementedError("The Warp rasterizer backward pass is pending")
+        gradients = rasterize_warp_backward(
+            grad_output,
+            *ctx.saved_tensors,
+            tile_size=ctx.tile_size,
+            minimum_alpha=ctx.minimum_alpha,
+            maximum_alpha=ctx.maximum_alpha,
+        )
+        attribute_gradients = tuple(
+            gradient if needed else None
+            for gradient, needed in zip(
+                gradients, ctx.needs_input_grad[4:8], strict=True
+            )
+        )
+        return (
+            None,
+            None,
+            None,
+            None,
+            *attribute_gradients,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
