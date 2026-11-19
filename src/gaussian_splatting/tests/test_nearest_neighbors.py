@@ -1,24 +1,35 @@
 import pytest
 import torch
 
-from gaussian_splatting.utils.nearest_neighbors import (
-    _exclude_self_and_select_neighbors,
-    nearest_neighbor_distances,
+from gaussian_splatting.utils.nearest_neighbors import nearest_neighbor_distances
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param(
+            "cuda",
+            marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA"),
+        ),
+    ],
 )
-
-
-def test_excludes_exact_self_indices_and_keeps_duplicate_points() -> None:
-    squared_distances = torch.tensor(
-        [[0.0, 0.0, 4.0], [0.0, 0.0, 9.0], [0.0, 4.0, 9.0]]
+def test_knn_matches_reference_with_duplicates_and_outlier(device: str) -> None:
+    points = (
+        torch.tensor(
+            [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [2048.0, 0.0, 0.0]],
+            device=device,
+        )
+        .T.contiguous()
+        .T.requires_grad_()
     )
-    indices = torch.tensor([[0, 1, 2], [0, 1, 2], [2, 0, 1]])
+    expected = torch.cdist(points.detach(), points.detach())
+    expected.fill_diagonal_(torch.inf)
 
-    selected = _exclude_self_and_select_neighbors(squared_distances, indices, k=2)
-
-    torch.testing.assert_close(
-        selected,
-        torch.tensor([[0.0, 4.0], [0.0, 9.0], [4.0, 9.0]]),
-    )
+    for k in (1, 2, 3):
+        distances = nearest_neighbor_distances(points, k=k)
+        torch.testing.assert_close(distances, expected.topk(k, largest=False).values)
+        assert not distances.requires_grad
 
 
 @pytest.mark.parametrize("k", [0, 3, -1])

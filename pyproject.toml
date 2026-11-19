@@ -23,7 +23,6 @@ dependencies = [
     "torchvision",     # CPU version; GPU is installed separately via Makefile
     "torchmetrics[image]",
     "warp-lang",    # NVIDIA warp for kernel programming
-    "faiss-gpu",
     "matplotlib",
     "rerun-sdk==0.36.3"
 ]

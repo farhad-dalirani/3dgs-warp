@@ -1,32 +1,57 @@
-import faiss
 import torch
-from faiss.contrib import torch_utils as _faiss_torch_utils  # noqa: F401
+import warp as wp
 
 
-def _exclude_self_and_select_neighbors(
-    squared_distances: torch.Tensor,
-    indices: torch.Tensor,
-    k: int,
-) -> torch.Tensor:
-    """Remove each query point's exact index and retain its nearest matches."""
-    query_indices = torch.arange(
-        indices.shape[0],
-        device=indices.device,
-    ).unsqueeze(1)
-    without_self = squared_distances.masked_fill(indices == query_indices, torch.inf)
-    return without_self.topk(k, dim=1, largest=False, sorted=True).values
+@wp.kernel(enable_backward=False)
+def _nearest_neighbor_distances(
+    bvh: wp.uint64,
+    points: wp.array(dtype=wp.vec3),
+    initial_radius: float,
+    distances: wp.array2d(dtype=float),
+):
+    row = wp.tid()
+    point = points[row]
+    k = distances.shape[1]
+    radius = initial_radius
+
+    for attempt in range(9):
+        for rank in range(k):
+            distances[row, rank] = wp.inf
+
+        extent = wp.vec3(radius)
+        if attempt == 8:
+            # Bound the number of queries for sparse outliers or large k.
+            extent = wp.vec3(wp.inf)
+        query = wp.bvh_query_aabb(bvh, point - extent, point + extent)
+        index = int(0)
+        while wp.bvh_query_next(query, index):
+            if index != row:
+                delta = wp.vec3d(point) - wp.vec3d(points[index])
+                distance = float(wp.length(delta))
+                if distance < distances[row, k - 1]:
+                    rank = k - 1
+                    while rank > 0 and distance < distances[row, rank - 1]:
+                        distances[row, rank] = distances[row, rank - 1]
+                        rank -= 1
+                    distances[row, rank] = distance
+
+        # Points outside the box cannot improve the result. Leave margin
+        # for rounding in the box bounds and stored distances.
+        if distances[row, k - 1] <= radius * 0.5:
+            break
+        radius *= 2.0
 
 
 def nearest_neighbor_distances(
     points: torch.Tensor,
     k: int = 3,
 ) -> torch.Tensor:
-    """Find Euclidean distances to each point's nearest neighbors with FAISS.
+    """Find Euclidean distances to each point's nearest neighbors with Warp.
 
     Args:
         points: Contiguous or non-contiguous CPU or CUDA ``float32`` tensor
             with shape ``(N, 3)`` containing 3D point positions. The tensor is
-            detached because FAISS neighbor search is not differentiable.
+            detached because neighbor search is not differentiable.
         k: Number of neighbors to return for each point. Must satisfy
             ``1 <= k < N``.
 
@@ -42,8 +67,7 @@ def nearest_neighbor_distances(
             are invalid.
 
     Note:
-        CUDA inputs require a CUDA-enabled FAISS installation. Neighbor search
-        does not propagate gradients.
+        Neighbor search does not propagate gradients.
     """
     if isinstance(k, bool) or not isinstance(k, int):
         raise TypeError(f"k must be an integer, received {type(k).__name__}")
@@ -60,22 +84,38 @@ def nearest_neighbor_distances(
     if not torch.isfinite(points).all():
         raise ValueError("Points must contain only finite values")
 
+    if points.device.type not in ("cpu", "cuda"):
+        raise ValueError(f"Expected CPU or CUDA points, received {points.device}")
+
     search_points = points.detach().contiguous()
-    if points.device.type == "cuda":
-        if faiss.get_num_gpus() < 1:
-            raise RuntimeError("CUDA points require a CUDA-enabled FAISS installation")
-        resources = faiss.StandardGpuResources()
-        index = faiss.GpuIndexFlatL2(resources, 3)
-    else:
-        index = faiss.IndexFlatL2(3)
-
-    index.add(search_points)
-
-    squared_distances, indices = index.search(search_points, k + 1)
-    neighbor_squared_distances = _exclude_self_and_select_neighbors(
-        squared_distances,
-        indices,
-        k,
+    lower, upper = torch.aminmax(search_points, dim=0)
+    span = (upper.double() - lower.double()).max().item()
+    radius = min(
+        max(
+            span * (k / len(search_points)) ** (1 / 3), torch.finfo(torch.float32).tiny
+        ),
+        torch.finfo(torch.float32).max,
     )
 
-    return neighbor_squared_distances.clamp_min(0).sqrt()
+    wp.init()
+    device = wp.device_from_torch(points.device)
+    stream = (
+        wp.stream_from_torch(torch.cuda.current_stream(points.device))
+        if points.is_cuda
+        else None
+    )
+    positions = wp.from_torch(search_points, dtype=wp.vec3, requires_grad=False)
+    distances = torch.empty((len(points), k), dtype=points.dtype, device=points.device)
+    with wp.ScopedStream(stream):
+        bvh = wp.Bvh(positions, positions)
+        wp.launch(
+            _nearest_neighbor_distances,
+            dim=len(points),
+            inputs=[bvh.id, positions, radius],
+            outputs=[wp.from_torch(distances, requires_grad=False)],
+            device=device,
+        )
+        if stream is not None:
+            # The BVH must stay alive until the queries finish.
+            wp.synchronize_stream(stream)
+    return distances
