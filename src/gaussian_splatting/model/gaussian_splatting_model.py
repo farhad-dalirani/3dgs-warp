@@ -13,7 +13,7 @@ class GaussianSplattingModel(nn.Module):
 
     Args:
         initial_pointcloud: Tuple containing world-space XYZ positions and RGB
-            colors. Both tensors must have shape ``(N, 3)``, use the same
+            colors. Both tensors must have shape (N, 3), use the same
             floating dtype and device, and contain at least two points. Colors
             must be normalized to the range 0--1.
         initial_opacity: Initial activated opacity shared by all Gaussians.
@@ -48,7 +48,7 @@ class GaussianSplattingModel(nn.Module):
         return nn.Parameter(colors.detach().clone())
 
     def _initialize_quaternions(self) -> nn.Parameter:
-        """Create trainable identity quaternions in ``(qw, qx, qy, qz)`` order."""
+        """Create trainable identity quaternions in (qw, qx, qy, qz) order."""
         quaternions = torch.zeros(
             (self.num_gaussians, 4),
             dtype=self.dtype,
@@ -95,9 +95,9 @@ class GaussianSplattingModel(nn.Module):
 
     @property
     def means_w(self) -> torch.Tensor:
-        """Return Gaussian means in world coordinates with shape ``(N, 3)``.
+        """Return Gaussian means in world coordinates with shape (N, 3).
 
-        This property returns the trainable ``means`` parameter directly,
+        This property returns the trainable means parameter directly,
         without making a copy, so gradients propagate to the model positions.
         """
         return self.means
@@ -124,12 +124,12 @@ class GaussianSplattingModel(nn.Module):
 
     @property
     def scales(self) -> torch.Tensor:
-        """Return positive Gaussian axis scales with shape ``(N, 3)``."""
+        """Return positive Gaussian axis scales with shape (N, 3)."""
         return torch.exp(self.log_scales)
 
     @property
     def covariances_w(self) -> torch.Tensor:
-        """Return world-space covariance matrices with shape ``(N, 3, 3)``.
+        """Return world-space covariance matrices with shape (N, 3, 3).
 
         The matrices are derived from the trainable log-scales and
         quaternions, so gradients propagate to both parameters.
@@ -150,7 +150,7 @@ class GaussianSplattingModel(nn.Module):
 
         Optimizer and density-control code can use this collection without
         depending on the current appearance representation. The RGB model has
-        one ``colors`` parameter; a future spherical-harmonics model can expose
+        one colors parameter; a future spherical-harmonics model can expose
         separate DC and higher-order coefficient parameters instead.
         """
         return {"colors": self.colors}
@@ -163,7 +163,7 @@ class GaussianSplattingModel(nn.Module):
         degree-zero coefficient, deliberately excluding directional terms.
 
         Returns:
-            Base RGB colors with shape ``(N, 3)``. No copy is made, so callers
+            Base RGB colors with shape (N, 3). No copy is made, so callers
             may retain gradients when this method is used outside diagnostics.
         """
         return self.colors
@@ -178,16 +178,16 @@ class GaussianSplattingModel(nn.Module):
 
         Args:
             view_directions_w: World-space viewing directions with shape
-                ``(N, 3)``, one per Gaussian. Directions need not be normalized;
+                (N, 3), one per Gaussian. Directions need not be normalized;
                 a future directional appearance model is responsible for any
                 normalization it requires.
 
         Returns:
-            The trainable direct RGB parameter with shape ``(N, 3)``. No copy
-            is made, so gradients propagate to ``colors``.
+            The trainable direct RGB parameter with shape (N, 3). No copy
+            is made, so gradients propagate to colors.
 
         Raises:
-            TypeError: If ``view_directions_w`` is not floating point.
+            TypeError: If view_directions_w is not floating point.
             ValueError: If its shape, device, or dtype does not match the
                 Gaussian means, or if it contains a non-finite value.
         """
@@ -307,11 +307,11 @@ class GaussianSplattingModel(nn.Module):
         """Construct a model directly from saved trainable parameters.
 
         This bypasses point-cloud initialization and nearest-neighbor scale
-        estimation. All tensors are cloned into new ``nn.Parameter`` objects.
+        estimation. All tensors are cloned into new nn.Parameter objects.
 
         Args:
-            parameter_state: Mapping containing ``means``, ``colors``,
-                ``quaternions``, ``opacity_logits``, and ``log_scales``.
+            parameter_state: Mapping containing means, colors,
+                quaternions, opacity_logits, and log_scales.
 
         Returns:
             Model containing independent copies of the supplied parameters.
@@ -385,12 +385,12 @@ class GaussianSplattingModel(nn.Module):
         """Load trained Gaussian parameters and an optional stored camera.
 
         Args:
-            path: Model artifact created by :meth:`save`.
-            device: Destination device or ``"auto"``. Automatic placement
+            path: Model artifact created by :meth:save.
+            device: Destination device or "auto". Automatic placement
                 selects CUDA when available and CPU otherwise.
 
         Returns:
-            ``(model, camera)`` where ``camera`` is ``None`` when the artifact
+            (model, camera) where camera is None when the artifact
             was saved without one.
         """
         destination_device = cls._resolve_load_device(device)

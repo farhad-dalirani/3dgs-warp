@@ -12,18 +12,18 @@ def tile_ranges_from_sorted_ids(
     Args:
         validate_values: Check tensor values, requiring CUDA synchronization.
             Set False only for trusted inputs; shape and dtype checks remain.
-        sorted_tile_ids: Nondecreasing tile IDs with shape ``(M,)`` and dtype
-            ``torch.int64``.
+        sorted_tile_ids: Nondecreasing tile IDs with shape (M,) and dtype
+            torch.int64.
         tile_count: Total number of tiles, including empty tiles.
 
     Returns:
-        An integer tensor with shape ``(tile_count, 2)``. Row ``t`` contains
-        ``[start, end)`` indices into the corresponding sorted Gaussian array.
-        Empty tiles have ``start == end``.
+        An integer tensor with shape (tile_count, 2). Row t contains
+        [start, end) indices into the corresponding sorted Gaussian array.
+        Empty tiles have start == end.
 
     Raises:
-        TypeError: If ``sorted_tile_ids`` is not ``torch.int64`` or
-            ``tile_count`` is not an integer.
+        TypeError: If sorted_tile_ids is not torch.int64 or
+            tile_count is not an integer.
         ValueError: If an input shape or value is invalid, or tile IDs are not
             sorted in nondecreasing order.
     """
@@ -63,30 +63,30 @@ def sort_gaussians_by_tile_and_depth(
 ) -> torch.Tensor:
     """Return the order that groups pairs by tile and increasing camera depth.
 
-    ``gaussian_indices`` and ``depths_c`` are aligned: row ``i`` gives the
+    gaussian_indices and depths_c are aligned: row i gives the
     global ID and camera-space depth of the same visible Gaussian. The global
-    IDs in ``tile_gaussian_pairs`` are mapped back to those rows before a
-    64-bit ``(tile_id, depth_bits)`` key is constructed.
+    IDs in tile_gaussian_pairs are mapped back to those rows before a
+    64-bit (tile_id, depth_bits) key is constructed.
 
     Args:
         validate_values: Check tensor values, requiring CUDA synchronization.
             Set False only for trusted inputs; shape and dtype checks remain.
-        tile_gaussian_pairs: Integer tensor with shape ``(M, 2)``. Its columns
+        tile_gaussian_pairs: Integer tensor with shape (M, 2). Its columns
             contain row-major tile IDs and global Gaussian IDs, respectively.
-        gaussian_indices: Unique global Gaussian IDs with shape ``(N,)``.
-        depths_c: Positive, finite camera-space depths with shape ``(N,)`` and
-            dtype ``torch.float32``, aligned with ``gaussian_indices``.
+        gaussian_indices: Unique global Gaussian IDs with shape (N,).
+        depths_c: Positive, finite camera-space depths with shape (N,) and
+            dtype torch.float32, aligned with gaussian_indices.
 
     Returns:
-        An index tensor with shape ``(M,)``. Applying it to
-        ``tile_gaussian_pairs`` orders rows first by tile ID and then from
+        An index tensor with shape (M,). Applying it to
+        tile_gaussian_pairs orders rows first by tile ID and then from
         nearest to farthest depth within each tile.
 
     Raises:
-        TypeError: If IDs are not ``torch.int64`` or depths are not
-            ``torch.float32``.
+        TypeError: If IDs are not torch.int64 or depths are not
+            torch.float32.
         ValueError: If shapes, devices, IDs, or depths are invalid, or a pair
-            references a Gaussian absent from ``gaussian_indices``.
+            references a Gaussian absent from gaussian_indices.
     """
     if tile_gaussian_pairs.dtype != torch.int64:
         raise TypeError("tile_gaussian_pairs must have dtype torch.int64")

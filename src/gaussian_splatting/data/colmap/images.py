@@ -9,30 +9,30 @@ from gaussian_splatting.data.colmap.types import ColmapImageRecord
 def read_images_binary(path: str | Path) -> dict[int, ColmapImageRecord]:
     """Read registered images from a COLMAP binary model file.
 
-    COLMAP stores the world-to-camera pose as a Hamilton quaternion ``qvec``
-    in ``(qw, qx, qy, qz)`` order and a translation vector ``tvec``.
+    COLMAP stores the world-to-camera pose as a Hamilton quaternion qvec
+    in (qw, qx, qy, qz) order and a translation vector tvec.
 
     Args:
-        path: Path to the COLMAP ``images.bin`` file.
+        path: Path to the COLMAP images.bin file.
 
     Returns:
         A dictionary keyed by integer image ID. Each value contains:
 
-        - ``qvec``: ``float64`` array of shape ``(4,)`` containing the
+        - qvec: float64 array of shape (4,) containing the
           world-to-camera rotation as a Hamilton quaternion in
-          ``(qw, qx, qy, qz)`` order.
-        - ``tvec``: ``float64`` array of shape ``(3,)`` containing the
+          (qw, qx, qy, qz) order.
+        - tvec: float64 array of shape (3,) containing the
           world-to-camera translation. Together, the pose transforms a world
-          point with ``x_camera = R(qvec) @ x_world + tvec``.
-        - ``camera_id``: ID referencing an entry from ``cameras.bin``.
-        - ``name``: Image filename relative to the COLMAP image directory.
-        - ``xys``: ``float64`` array of shape ``(N, 2)`` containing observed
-          feature coordinates ``(x, y)`` in pixels.
-        - ``point3D_ids``: ``int64`` array of shape ``(N,)``. Element ``i``
-          gives the ID from ``points3D.bin`` associated with ``xys[i]``;
-          ``-1`` means that feature has no reconstructed 3D point.
+          point with x_camera = R(qvec) @ x_world + tvec.
+        - camera_id: ID referencing an entry from cameras.bin.
+        - name: Image filename relative to the COLMAP image directory.
+        - xys: float64 array of shape (N, 2) containing observed
+          feature coordinates (x, y) in pixels.
+        - point3D_ids: int64 array of shape (N,). Element i
+          gives the ID from points3D.bin associated with xys[i];
+          -1 means that feature has no reconstructed 3D point.
 
-        The camera center in world coordinates is ``-R(qvec).T @ tvec``.
+        The camera center in world coordinates is -R(qvec).T @ tvec.
 
     Raises:
         OSError: If the file cannot be opened or read.

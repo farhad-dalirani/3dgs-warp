@@ -3,7 +3,7 @@ import sys
 
 
 def configure_parser(parser: argparse.ArgumentParser) -> None:
-    """Register arguments for the ``inference`` command."""
+    """Register arguments for the inference command."""
     parser.set_defaults(handler=run)
 
 

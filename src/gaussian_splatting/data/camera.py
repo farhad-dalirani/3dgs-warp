@@ -29,8 +29,8 @@ class Camera:
         fy: Vertical focal length in pixels.
         cx: Principal-point x coordinate in pixels.
         cy: Principal-point y coordinate in pixels.
-        rotation: World-to-camera rotation tensor with shape ``(3, 3)``.
-        translation: World-to-camera translation tensor with shape ``(3,)``.
+        rotation: World-to-camera rotation tensor with shape (3, 3).
+        translation: World-to-camera translation tensor with shape (3,).
     """
 
     width: int
@@ -51,15 +51,15 @@ class Camera:
         """Create a camera from COLMAP camera and registered-image records.
 
         Args:
-            camera: Intrinsics record returned by ``read_cameras_binary``.
-            image: Pose record returned by ``read_images_binary``.
+            camera: Intrinsics record returned by read_cameras_binary.
+            image: Pose record returned by read_images_binary.
 
         Returns:
             Camera containing the COLMAP intrinsics and world-to-camera pose.
 
         Raises:
-            ValueError: If the COLMAP model is not ``PINHOLE`` or
-                ``SIMPLE_PINHOLE``. Distorted models must be undistorted before
+            ValueError: If the COLMAP model is not PINHOLE or
+                SIMPLE_PINHOLE. Distorted models must be undistorted before
                 they can use this camera representation.
         """
         model = camera["model"]
@@ -97,12 +97,12 @@ class Camera:
 
     @property
     def focal_length(self) -> torch.Tensor:
-        """Return focal lengths ``(fx, fy)`` in pixels."""
+        """Return focal lengths (fx, fy) in pixels."""
         return self.rotation.new_tensor([self.fx, self.fy])
 
     @property
     def principal_point(self) -> torch.Tensor:
-        """Return principal-point coordinates ``(cx, cy)`` in pixels."""
+        """Return principal-point coordinates (cx, cy) in pixels."""
         return self.rotation.new_tensor([self.cx, self.cy])
 
     def tile_grid_size(self, tile_size: int) -> tuple[int, int]:
@@ -114,12 +114,12 @@ class Camera:
             tile_size: Width and height of each square tile in pixels.
 
         Returns:
-            ``(tile_count_x, tile_count_y)``, where ``tile_count_x`` is the
-            number of columns and ``tile_count_y`` is the number of rows.
+            (tile_count_x, tile_count_y), where tile_count_x is the
+            number of columns and tile_count_y is the number of rows.
 
         Raises:
-            TypeError: If ``tile_size`` is not an integer.
-            ValueError: If ``tile_size`` is not positive.
+            TypeError: If tile_size is not an integer.
+            ValueError: If tile_size is not positive.
         """
         return tile_grid_size(self.width, self.height, tile_size)
 
@@ -128,7 +128,7 @@ class Camera:
         """Return tangents of the horizontal and vertical half fields of view.
 
         Returns:
-            Tensor ``(tan(fov_x / 2), tan(fov_y / 2))`` with shape ``(2,)``,
+            Tensor (tan(fov_x / 2), tan(fov_y / 2)) with shape (2,),
             using the camera tensor device and dtype.
         """
         return self.rotation.new_tensor(
@@ -140,7 +140,7 @@ class Camera:
         """Return horizontal and vertical fields of view in radians.
 
         Returns:
-            Tensor ``(fov_x, fov_y)`` with shape ``(2,)``, using the camera
+            Tensor (fov_x, fov_y) with shape (2,), using the camera
             tensor device and dtype.
         """
         return 2.0 * torch.atan(self.tan_half_fov)
@@ -176,21 +176,21 @@ class Camera:
 
     @property
     def projection_matrix(self) -> torch.Tensor:
-        """Return the 3x4 world-to-image projection matrix ``K [R | t]``."""
+        """Return the 3x4 world-to-image projection matrix K [R | t]."""
         return self.intrinsic_matrix @ self.world_to_camera[:3]
 
     def transform_world_points_to_camera(self, points_w: torch.Tensor) -> torch.Tensor:
         """Express world-space points in this camera's coordinate frame.
 
         Args:
-            points_w: World-space Cartesian coordinates with shape ``(N, 3)``.
+            points_w: World-space Cartesian coordinates with shape (N, 3).
 
         Returns:
-            Camera-space coordinates with shape ``(N, 3)``. Their third
+            Camera-space coordinates with shape (N, 3). Their third
             component is signed camera-space depth.
 
         Raises:
-            ValueError: If ``points_w`` does not have shape ``(N, 3)`` or does
+            ValueError: If points_w does not have shape (N, 3) or does
                 not share the camera's device and dtype.
         """
         return transform_world_points_to_camera(
@@ -208,16 +208,16 @@ class Camera:
         Lens distortion and image-bound clipping are not applied.
 
         Args:
-            points_c: Camera-space coordinates ``(x, y, z)`` with shape
-                ``(N, 3)``.
+            points_c: Camera-space coordinates (x, y, z) with shape
+                (N, 3).
 
         Returns:
-            A tuple of pixel coordinates ``(u, v)`` with shape ``(N, 2)`` and
-            signed depths ``z`` with shape ``(N,)``. Points at zero depth
+            A tuple of pixel coordinates (u, v) with shape (N, 2) and
+            signed depths z with shape (N,). Points at zero depth
             produce non-finite pixel coordinates.
 
         Raises:
-            ValueError: If ``points_c`` does not have shape ``(N, 3)``.
+            ValueError: If points_c does not have shape (N, 3).
         """
         return project_camera_points_to_pixels(
             points_c,
@@ -232,16 +232,16 @@ class Camera:
         """Project world-space 3D points into image pixels.
 
         Args:
-            points_w: Tensor of shape ``(N, 3)`` containing world-space points
-                ``(x, y, z)``.
+            points_w: Tensor of shape (N, 3) containing world-space points
+                (x, y, z).
 
         Returns:
-            A tuple containing pixel coordinates with shape ``(N, 2)`` and
-            camera-space depths with shape ``(N,)``. Points behind the camera
+            A tuple containing pixel coordinates with shape (N, 2) and
+            camera-space depths with shape (N,). Points behind the camera
             have non-positive depth. Distortion is not applied.
 
         Raises:
-            ValueError: If ``points_w`` does not have shape ``(N, 3)``.
+            ValueError: If points_w does not have shape (N, 3).
         """
         return project_world_points_to_pixels(
             points_w,
@@ -272,8 +272,8 @@ class Camera:
         """Return a portable CPU representation of this camera.
 
         The returned dictionary contains only primitive values and tensors, so
-        it can be included in a ``torch.save`` artifact loaded with
-        ``weights_only=True``.
+        it can be included in a torch.save artifact loaded with
+        weights_only=True.
         """
         return {
             "width": self.width,
@@ -293,7 +293,7 @@ class Camera:
         device: torch.device | str = "cpu",
         dtype: torch.dtype | None = None,
     ) -> "Camera":
-        """Construct a camera from the representation returned by ``to_state``.
+        """Construct a camera from the representation returned by to_state.
 
         Args:
             state: Saved camera dictionary.

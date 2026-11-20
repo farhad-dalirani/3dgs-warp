@@ -160,7 +160,7 @@ class ColmapDataset:
             registered-image record.
 
         Raises:
-            IndexError: If ``index`` is outside the dataset.
+            IndexError: If index is outside the dataset.
         """
         image_id = self.image_ids[index]
         return self.get_by_image_id(image_id)
@@ -169,13 +169,13 @@ class ColmapDataset:
         """Load a sample by its COLMAP image ID.
 
         Args:
-            image_id: ID from COLMAP's ``images.bin``.
+            image_id: ID from COLMAP's images.bin.
 
         Returns:
-            The same typed sample as :meth:`__getitem__`.
+            The same typed sample as :meth:__getitem__.
 
         Raises:
-            KeyError: If ``image_id`` is not registered in the reconstruction.
+            KeyError: If image_id is not registered in the reconstruction.
         """
         image = self.get_registered_image(image_id)
         image_path = self.image_paths[image["name"]]
@@ -195,14 +195,14 @@ class ColmapDataset:
         """Get raw COLMAP camera intrinsics by camera ID.
 
         Args:
-            camera_id: ID from COLMAP's ``cameras.bin``.
+            camera_id: ID from COLMAP's cameras.bin.
 
         Returns:
-            Camera dictionary containing ``model``, ``width``, ``height``, and
-            ``params``.
+            Camera dictionary containing model, width, height, and
+            params.
 
         Raises:
-            KeyError: If ``camera_id`` does not exist.
+            KeyError: If camera_id does not exist.
         """
         return self.cameras[camera_id]
 
@@ -210,14 +210,14 @@ class ColmapDataset:
         """Get COLMAP pose and observations by registered image ID.
 
         Args:
-            image_id: ID from COLMAP's ``images.bin``.
+            image_id: ID from COLMAP's images.bin.
 
         Returns:
-            Image dictionary containing ``qvec``, ``tvec``, ``camera_id``,
-            ``name``, ``xys``, and ``point3D_ids``. Pixel data is not loaded.
+            Image dictionary containing qvec, tvec, camera_id,
+            name, xys, and point3D_ids. Pixel data is not loaded.
 
         Raises:
-            KeyError: If ``image_id`` does not exist.
+            KeyError: If image_id does not exist.
         """
         return self.images[image_id]
 
@@ -225,14 +225,14 @@ class ColmapDataset:
         """Get a sparse COLMAP point by 3D point ID.
 
         Args:
-            point3D_id: ID from COLMAP's ``points3D.bin``.
+            point3D_id: ID from COLMAP's points3D.bin.
 
         Returns:
-            Point dictionary containing ``xyz``, ``rgb``, ``error``,
-            ``image_ids``, and ``point2D_idxs``.
+            Point dictionary containing xyz, rgb, error,
+            image_ids, and point2D_idxs.
 
         Raises:
-            KeyError: If ``point3D_id`` does not exist.
+            KeyError: If point3D_id does not exist.
         """
         return self.points3D[point3D_id]
 
@@ -242,12 +242,12 @@ class ColmapDataset:
         Returns:
             A tuple containing:
 
-            - CPU ``float32`` world-space positions with shape ``(N, 3)``.
-            - CPU ``float32`` RGB colors with shape ``(N, 3)`` and values in
+            - CPU float32 world-space positions with shape (N, 3).
+            - CPU float32 RGB colors with shape (N, 3) and values in
               the range 0--1.
 
             Both tensors are ordered by ascending COLMAP point ID. An empty
-            reconstruction returns two tensors with shape ``(0, 3)``.
+            reconstruction returns two tensors with shape (0, 3).
         """
         if not self.points3D:
             empty = torch.empty((0, 3), dtype=torch.float32)
@@ -273,7 +273,7 @@ class ColmapDataset:
         """Get a domain camera for a registered COLMAP image.
 
         Args:
-            image_id: ID from COLMAP's ``images.bin``.
+            image_id: ID from COLMAP's images.bin.
 
         Returns:
             Camera containing the image's intrinsics and world-to-camera pose.
@@ -293,7 +293,7 @@ def create_colmap_dataset(config: DatasetConfig) -> ColmapDataset:
         config: Dataset directory and COLMAP path configuration.
 
     Returns:
-        A dataset initialized from the paths resolved by ``config``.
+        A dataset initialized from the paths resolved by config.
     """
     return ColmapDataset(
         images_dir=config.images_path,

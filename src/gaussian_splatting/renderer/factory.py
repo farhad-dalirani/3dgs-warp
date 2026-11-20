@@ -7,7 +7,7 @@ def create_culling(config: RendererConfig | None = None) -> Culling:
     """Create culling operations from renderer configuration.
 
     Args:
-        config: Renderer controls. Defaults to ``RendererConfig()``.
+        config: Renderer controls. Defaults to RendererConfig().
 
     Returns:
         Culling operations initialized with the configured near-camera and
@@ -24,10 +24,10 @@ def create_renderer(config: RendererConfig | None = None) -> Renderer:
     """Create a renderer and its components from renderer configuration.
 
     Args:
-        config: Renderer controls. Defaults to ``RendererConfig()``.
+        config: Renderer controls. Defaults to RendererConfig().
 
     Returns:
-        A renderer containing culling operations initialized from ``config``.
+        A renderer containing culling operations initialized from config.
     """
     config = config if config is not None else RendererConfig()
     return Renderer(

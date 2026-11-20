@@ -14,12 +14,12 @@ def build_covariance(
     Args:
         validate_values: Check tensor values, requiring CUDA synchronization.
             Set False only for trusted inputs; shape and dtype checks remain.
-        scales: Axis scales with shape ``(..., 3)``.
-        qvec: Quaternions with shape ``(..., 4)`` in
-            ``(qw, qx, qy, qz)`` order.
+        scales: Axis scales with shape (..., 3).
+        qvec: Quaternions with shape (..., 4) in
+            (qw, qx, qy, qz) order.
 
     Returns:
-        Covariance matrices with shape ``(..., 3, 3)``.
+        Covariance matrices with shape (..., 3, 3).
     """
     if not torch.is_floating_point(scales):
         raise TypeError("Scales must have a floating-point dtype")
@@ -68,12 +68,12 @@ def build_covariance_from_parameters(
         validate_values: Check tensor values, requiring CUDA synchronization.
             Set False only for trusted inputs; shape and dtype checks remain.
         log_scales: Unconstrained logarithmic axis scales with shape
-            ``(..., 3)``.
-        qvec: Quaternions with shape ``(..., 4)`` in
-            ``(qw, qx, qy, qz)`` order.
+            (..., 3).
+        qvec: Quaternions with shape (..., 4) in
+            (qw, qx, qy, qz) order.
 
     Returns:
-        Covariance matrices with shape ``(..., 3, 3)``.
+        Covariance matrices with shape (..., 3, 3).
     """
     scales = torch.exp(log_scales)
     return build_covariance(scales=scales, qvec=qvec, validate_values=validate_values)

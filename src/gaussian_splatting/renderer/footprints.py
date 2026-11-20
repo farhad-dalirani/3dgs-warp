@@ -6,17 +6,17 @@ def largest_eigenvalues_2d(covariances_px: torch.Tensor) -> torch.Tensor:
 
     Args:
         covariances_px: Symmetric 2D covariance matrices with shape
-            ``(..., 2, 2)``.
+            (..., 2, 2).
 
     Returns:
-        The largest eigenvalue of each covariance matrix, with shape ``(...)``.
+        The largest eigenvalue of each covariance matrix, with shape (...).
         Each value represents the variance along the corresponding Gaussian's
         major axis. Its three-standard-deviation radius is
-        ``3 * sqrt(eigenvalue)``.
+        3 * sqrt(eigenvalue).
 
     Raises:
-        ValueError: If the final two dimensions of ``covariances_px`` are not
-            ``(2, 2)``.
+        ValueError: If the final two dimensions of covariances_px are not
+            (2, 2).
     """
     if covariances_px.ndim < 2 or covariances_px.shape[-2:] != (2, 2):
         raise ValueError(
@@ -42,16 +42,16 @@ def three_sigma_splat_radii_2d(largest_eigenvalue: torch.Tensor) -> torch.Tensor
 
     Args:
         largest_eigenvalue: Largest eigenvalue of each 2D covariance matrix,
-            with shape ``(N,)``. These values are the variances along the
+            with shape (N,). These values are the variances along the
             splats' major axes.
 
     Returns:
-        Splat radii in pixels with shape ``(N,)``. Each radius is rounded up
+        Splat radii in pixels with shape (N,). Each radius is rounded up
         so the rasterization bounds contain the full three-standard-deviation
         extent.
 
     Raises:
-        ValueError: If ``largest_eigenvalue`` does not have shape ``(N,)``.
+        ValueError: If largest_eigenvalue does not have shape (N,).
     """
     if largest_eigenvalue.ndim != 1:
         raise ValueError(
@@ -69,11 +69,11 @@ def splat_bounding_boxes(
     """Return the four corners of each 2D splat's square bounding box.
 
     Args:
-        means_px: Pixel-space splat centers with shape ``(N, 2)``.
-        splat_radii: Bounding radii in pixels with shape ``(N,)``.
+        means_px: Pixel-space splat centers with shape (N, 2).
+        splat_radii: Bounding radii in pixels with shape (N,).
 
     Returns:
-        Bounding-box corners with shape ``(N, 4, 2)``, ordered as top-left,
+        Bounding-box corners with shape (N, 4, 2), ordered as top-left,
         top-right, bottom-left, and bottom-right.
 
     Raises:
@@ -113,15 +113,15 @@ def invert_covariances_2d(
         validate_values: Check tensor values, requiring CUDA synchronization.
             Set False only for trusted inputs; shape and dtype checks remain.
         covariances_px: Invertible symmetric covariance matrices with shape
-            ``(N, 2, 2)``.
+            (N, 2, 2).
 
     Returns:
-        Packed inverse-covariance coefficients with shape ``(N, 3)``. Each row
-        contains ``(A, B, C)`` representing the conic matrix
-        ``[[A, B], [B, C]]``.
+        Packed inverse-covariance coefficients with shape (N, 3). Each row
+        contains (A, B, C) representing the conic matrix
+        [[A, B], [B, C]].
 
     Raises:
-        TypeError: If ``covariances_px`` is not floating point.
+        TypeError: If covariances_px is not floating point.
         ValueError: If the input shape is invalid or a covariance has a
             non-finite or zero determinant.
     """

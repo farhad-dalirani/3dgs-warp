@@ -3,7 +3,7 @@ import sys
 
 
 def configure_parser(parser: argparse.ArgumentParser) -> None:
-    """Register arguments for the ``train`` command."""
+    """Register arguments for the train command."""
     parser.set_defaults(handler=run)
 
 

@@ -15,9 +15,9 @@ def create_gaussian_splatting_model(
 
     Args:
         initial_pointcloud: CPU or CUDA XYZ positions and normalized RGB colors,
-            each with shape ``(N, 3)``.
+            each with shape (N, 3).
         config: Model initialization and device configuration. Defaults to
-            ``GaussianSplattingModelConfig()``.
+            GaussianSplattingModelConfig().
 
     Returns:
         Initialized Gaussian model on the resolved device.
@@ -36,7 +36,7 @@ def create_gaussian_splatting_model(
 
 
 def _resolve_device(configured_device: str) -> torch.device:
-    """Resolve ``auto`` or an explicit configured PyTorch device."""
+    """Resolve auto or an explicit configured PyTorch device."""
     if configured_device == "auto":
         return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 

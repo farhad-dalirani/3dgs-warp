@@ -15,7 +15,7 @@ def read_image(path: str | Path) -> np.ndarray:
         path: Path to an image file.
 
     Returns:
-        A ``uint8`` array of shape ``(height, width, 3)`` in RGB channel order.
+        A uint8 array of shape (height, width, 3) in RGB channel order.
         Pixel values are in the range 0--255. Grayscale, palette, and RGBA
         images are converted to RGB; alpha channels are discarded.
 
@@ -34,20 +34,20 @@ def read_image_dir(
     """Find image files in a directory without loading their pixel data.
 
     Args:
-        path: Root image directory, such as a COLMAP dataset's ``images``
+        path: Root image directory, such as a COLMAP dataset's images
             directory.
         recursive: Whether to include images in nested directories.
         extensions: Accepted filename extensions. Matching is case-insensitive.
 
     Returns:
-        A ``dict[str, Path]`` in which:
+        A dict[str, Path] in which:
 
-        - Each key is the image's POSIX-style path relative to ``path``. These
-          keys match the names stored in COLMAP's ``images.bin``, including
-          nested paths such as ``"sequence/frame_001.jpg"``.
-        - Each value is the corresponding resolved absolute ``Path`` on disk.
+        - Each key is the image's POSIX-style path relative to path. These
+          keys match the names stored in COLMAP's images.bin, including
+          nested paths such as "sequence/frame_001.jpg".
+        - Each value is the corresponding resolved absolute Path on disk.
 
-        For example, reading ``/dataset/images`` could return::
+        For example, reading /dataset/images could return::
 
             {
                 "frame_001.jpg": Path("/dataset/images/frame_001.jpg"),
@@ -60,7 +60,7 @@ def read_image_dir(
         pixels are not loaded, so callers can open only the files they need.
 
     Raises:
-        NotADirectoryError: If ``path`` is not an existing directory.
+        NotADirectoryError: If path is not an existing directory.
     """
     root = Path(path).expanduser()
     if not root.is_dir():

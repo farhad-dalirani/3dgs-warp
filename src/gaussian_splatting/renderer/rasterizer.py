@@ -5,9 +5,7 @@ from gaussian_splatting.renderer.kernels import rasterize_warp, rasterize_warp_b
 
 
 class RasterizerFunction(torch.autograd.Function):
-    """
-    Rasterize tile-sorted Gaussians with first-order PyTorch gradients.
-    """
+    """Rasterize tile-sorted Gaussians with first-order PyTorch gradients."""
 
     @staticmethod
     def forward(

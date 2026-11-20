@@ -16,7 +16,7 @@ def tile_grid_size(
         tile_size: Width and height of each square tile in pixels.
 
     Returns:
-        ``(tile_count_x, tile_count_y)``.
+        (tile_count_x, tile_count_y).
 
     Raises:
         TypeError: If an argument is not an integer.
@@ -53,7 +53,7 @@ def tile_coordinates_to_id(
         tile_count_y: Number of tile rows in the grid.
 
     Returns:
-        The row-major tile ID ``tile_y * tile_count_x + tile_x``.
+        The row-major tile ID tile_y * tile_count_x + tile_x.
 
     Raises:
         TypeError: If an argument is not an integer.
@@ -76,7 +76,7 @@ def tile_id_to_coordinates(
     tile_count_x: int,
     tile_count_y: int,
 ) -> tuple[int, int]:
-    """Convert a row-major linear tile ID to ``(tile_x, tile_y)``.
+    """Convert a row-major linear tile ID to (tile_x, tile_y).
 
     Args:
         tile_id: Zero-based linear tile ID.
@@ -84,11 +84,11 @@ def tile_id_to_coordinates(
         tile_count_y: Number of tile rows in the grid.
 
     Returns:
-        The corresponding ``(tile_x, tile_y)`` coordinates.
+        The corresponding (tile_x, tile_y) coordinates.
 
     Raises:
         TypeError: If an argument is not an integer.
-        ValueError: If the grid dimensions are not positive or ``tile_id`` lies
+        ValueError: If the grid dimensions are not positive or tile_id lies
             outside the grid.
     """
     _validate_tile_grid(tile_count_x, tile_count_y)
@@ -110,9 +110,9 @@ def tile_id_to_pixel_coordinates(
 ) -> torch.Tensor:
     """Return all image-pixel coordinates contained in a tile.
 
-    Pixels are enumerated in row-major order and stored as ``(pixel_x,
-    pixel_y)``. Tiles on the right and bottom image boundaries are clipped to
-    the image, so they may contain fewer than ``tile_size**2`` pixels.
+    Pixels are enumerated in row-major order and stored as (pixel_x,
+    pixel_y). Tiles on the right and bottom image boundaries are clipped to
+    the image, so they may contain fewer than tile_size**2 pixels.
 
     Args:
         tile_id: Row-major linear tile ID.
@@ -122,15 +122,15 @@ def tile_id_to_pixel_coordinates(
         device: Optional device for the returned tensor. Defaults to CPU.
 
     Returns:
-        A ``torch.int64`` tensor with shape ``(P, 2)``, where ``P`` is the
+        A torch.int64 tensor with shape (P, 2), where P is the
         number of image pixels in the tile. Column zero contains pixel x
         coordinates and column one contains pixel y coordinates.
 
     Raises:
-        TypeError: If ``tile_id``, an image dimension, or ``tile_size`` is not
+        TypeError: If tile_id, an image dimension, or tile_size is not
             an integer.
-        ValueError: If an image dimension or ``tile_size`` is not positive, or
-            ``tile_id`` lies outside the image's tile grid.
+        ValueError: If an image dimension or tile_size is not positive, or
+            tile_id lies outside the image's tile grid.
     """
     tile_count_x, tile_count_y = tile_grid_size(
         image_width=image_width,

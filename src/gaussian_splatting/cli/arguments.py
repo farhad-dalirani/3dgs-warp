@@ -2,7 +2,7 @@ import argparse
 
 
 def optional_positive_int(value: str) -> int | None:
-    """Parse a positive integer or the string ``none``."""
+    """Parse a positive integer or the string none."""
     if value.lower() == "none":
         return None
     parsed = int(value)

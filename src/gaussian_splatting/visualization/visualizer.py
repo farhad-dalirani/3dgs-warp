@@ -120,7 +120,7 @@ class Visualizer:
 
         Gaussian means, axis scales, rotations, colors, and opacities are
         detached and copied to CPU before logging. Model quaternions use
-        ``(w, x, y, z)`` order and are converted to Rerun's ``(x, y, z, w)``
+        (w, x, y, z) order and are converted to Rerun's (x, y, z, w)
         convention.
 
         Note:

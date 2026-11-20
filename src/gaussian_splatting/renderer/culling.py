@@ -19,7 +19,7 @@ class Culling:
                 determinant.
 
         Raises:
-            ValueError: If ``near_camera_threshold`` is not finite and positive.
+            ValueError: If near_camera_threshold is not finite and positive.
         """
         if not math.isfinite(near_camera_threshold):
             raise ValueError("near_camera_threshold must be finite")
@@ -38,22 +38,23 @@ class Culling:
         """Return indices of Gaussians beyond the camera near plane.
 
         A Gaussian survives when its signed camera-space depth is strictly
-        greater than ``near_camera_threshold``. Points at the threshold,
+        greater than near_camera_threshold. Points at the threshold,
         behind the camera, or too close to it are excluded before perspective
         division.
 
         Args:
-            means_c: Camera-space Gaussian centers ``(x, y, z)`` with shape
-                ``(N, 3)``.
+            means_c: Camera-space Gaussian centers (x, y, z) with shape
+                (N, 3).
+            validate_values: Whether to check that every coordinate is finite.
 
         Returns:
-            Indices of surviving Gaussians with shape ``(M,)`` and dtype
-            ``torch.int64``, in their original order.
+            Indices of surviving Gaussians with shape (M,) and dtype
+            torch.int64, in their original order.
 
         Raises:
-            TypeError: If ``means_c`` is not a floating-point tensor.
-            ValueError: If ``means_c`` does not have shape ``(N, 3)`` or
-                contains a non-finite value.
+            TypeError: If means_c is not a floating-point tensor.
+            ValueError: If means_c has the wrong shape, or if value
+                validation is enabled and a coordinate is non-finite.
         """
         if not torch.is_floating_point(means_c):
             raise TypeError("means_c must have a floating-point dtype")
@@ -75,17 +76,17 @@ class Culling:
 
         Args:
             covariances_px: Pixel-space covariance matrices with shape
-                ``(N, 2, 2)``.
+                (N, 2, 2).
 
         Returns:
-            Boolean mask with shape ``(N,)``. An entry is true when the
+            Boolean mask with shape (N,). An entry is true when the
             corresponding covariance has a finite determinant strictly greater
-            than the configured ``determinant_epsilon``.
+            than the configured determinant_epsilon.
 
         Raises:
-            TypeError: If ``covariances_px`` is not floating point.
-            ValueError: If ``covariances_px`` does not have shape
-                ``(N, 2, 2)``.
+            TypeError: If covariances_px is not floating point.
+            ValueError: If covariances_px does not have shape
+                (N, 2, 2).
         """
         if not torch.is_floating_point(covariances_px):
             raise TypeError("covariances_px must have a floating-point dtype")
@@ -109,19 +110,19 @@ class Culling:
 
         Args:
             gaussian_indices: Indices into the original Gaussian batch, with
-                shape ``(N,)`` and dtype ``torch.int64``.
+                shape (N,) and dtype torch.int64.
             tile_coordinates_by_splat: One tensor per indexed Gaussian. Each
-                tensor has shape ``(K, 2)`` and dtype ``torch.int64`` and stores
-                covered ``(tile_x, tile_y)`` coordinates. An empty ``(0, 2)``
+                tensor has shape (K, 2) and dtype torch.int64 and stores
+                covered (tile_x, tile_y) coordinates. An empty (0, 2)
                 tensor means that the Gaussian covers no image tile.
 
         Returns:
-            Boolean mask with shape ``(N,)``. An entry is true when the
+            Boolean mask with shape (N,). An entry is true when the
             corresponding tile-coordinate tensor is non-empty.
 
         Raises:
-            TypeError: If ``gaussian_indices`` or a tile-coordinate tensor does
-                not have dtype ``torch.int64``, or the tile collection is not a
+            TypeError: If gaussian_indices or a tile-coordinate tensor does
+                not have dtype torch.int64, or the tile collection is not a
                 list of tensors.
             ValueError: If an input has an invalid shape, the list length does
                 not match the number of indices, or tensor devices differ.

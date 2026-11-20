@@ -7,11 +7,11 @@ class ColmapCameraRecord(TypedDict):
     """Raw camera intrinsics read from a COLMAP sparse model.
 
     Attributes:
-        model: COLMAP camera-model name, such as ``"PINHOLE"``.
+        model: COLMAP camera-model name, such as "PINHOLE".
         width: Image width in pixels.
         height: Image height in pixels.
         params: One-dimensional camera parameter array in the order defined by
-            ``model``. For example, PINHOLE stores ``fx, fy, cx, cy``.
+            model. For example, PINHOLE stores fx, fy, cx, cy.
     """
 
     model: str
@@ -24,14 +24,14 @@ class ColmapImageRecord(TypedDict):
     """Raw registered-image pose and observations from COLMAP.
 
     Attributes:
-        qvec: World-to-camera rotation as a quaternion with shape ``(4,)`` in
-            ``(qw, qx, qy, qz)`` order.
-        tvec: World-to-camera translation vector with shape ``(3,)``.
-        camera_id: ID of the corresponding :class:`ColmapCameraRecord`.
+        qvec: World-to-camera rotation as a quaternion with shape (4,) in
+            (qw, qx, qy, qz) order.
+        tvec: World-to-camera translation vector with shape (3,).
+        camera_id: ID of the corresponding :class:ColmapCameraRecord.
         name: Image filename relative to the dataset's image directory.
-        xys: Observed two-dimensional feature positions with shape ``(N, 2)``.
+        xys: Observed two-dimensional feature positions with shape (N, 2).
         point3D_ids: COLMAP 3D point ID associated with each feature in
-            ``xys``. A value of ``-1`` means the feature has no reconstructed
+            xys. A value of -1 means the feature has no reconstructed
             3D point.
     """
 
@@ -47,14 +47,14 @@ class ColmapPoint3DRecord(TypedDict):
     """Raw sparse point and track information from COLMAP.
 
     Attributes:
-        xyz: Point position in COLMAP world coordinates with shape ``(3,)``.
-        rgb: Red, green, and blue values with shape ``(3,)`` in the range
+        xyz: Point position in COLMAP world coordinates with shape (3,).
+        rgb: Red, green, and blue values with shape (3,) in the range
             0--255.
         error: Mean reprojection error in pixels over all observations.
         image_ids: IDs of registered images that observe this point, with
-            shape ``(N,)``.
+            shape (N,).
         point2D_idxs: Index of the corresponding 2D feature within each image
-            in ``image_ids``, with shape ``(N,)``.
+            in image_ids, with shape (N,).
     """
 
     xyz: np.ndarray

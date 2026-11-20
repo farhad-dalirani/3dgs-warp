@@ -8,20 +8,20 @@ def gaussian_falloff_2d(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Evaluate one projected Gaussian at a collection of image pixels.
 
-    For displacement ``(dx, dy)`` and packed conic ``(A, B, C)``, the power is
-    ``-0.5 * (A*dx^2 + 2*B*dx*dy + C*dy^2)``. Its exponential is the unscaled
+    For displacement (dx, dy) and packed conic (A, B, C), the power is
+    -0.5 * (A*dx^2 + 2*B*dx*dy + C*dy^2). Its exponential is the unscaled
     Gaussian weight; opacity multiplication and alpha clamping are deliberately
     left to the compositing stage.
 
     Args:
-        pixels_xy: Pixel coordinates with shape ``(P, 2)``.
-        mean_px: Projected Gaussian center with shape ``(2,)``.
-        conic: Packed inverse-covariance coefficients ``(A, B, C)`` with
-            shape ``(3,)``, representing ``[[A, B], [B, C]]``.
+        pixels_xy: Pixel coordinates with shape (P, 2).
+        mean_px: Projected Gaussian center with shape (2,).
+        conic: Packed inverse-covariance coefficients (A, B, C) with
+            shape (3,), representing [[A, B], [B, C]].
 
     Returns:
-        A tuple containing the Gaussian power and ``exp(power)``, each with
-        shape ``(P,)``.
+        A tuple containing the Gaussian power and exp(power), each with
+        shape (P,).
 
     Raises:
         TypeError: If an input is not floating point.

@@ -13,8 +13,8 @@ def read_next_bytes(
     Args:
         file: Open binary file positioned at the sequence to read.
         num_bytes: Exact number of bytes to consume.
-        format_char_sequence: ``struct`` format characters without endianness.
-        endian_character: Byte-order prefix; COLMAP binary files use ``"<"``.
+        format_char_sequence: struct format characters without endianness.
+        endian_character: Byte-order prefix; COLMAP binary files use "<".
 
     Returns:
         Tuple containing the unpacked values in format-string order.

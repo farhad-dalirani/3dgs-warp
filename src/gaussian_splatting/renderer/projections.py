@@ -12,11 +12,11 @@ def transform_gaussian_covariances_world_to_camera(
     """Rotate world-space Gaussian covariances into camera space.
 
     Args:
-        covariances_w: World-space covariance matrices with shape ``(N, 3, 3)``.
-        rotation_wc: World-to-camera rotation matrix with shape ``(3, 3)``.
+        covariances_w: World-space covariance matrices with shape (N, 3, 3).
+        rotation_wc: World-to-camera rotation matrix with shape (3, 3).
 
     Returns:
-        Camera-space covariance matrices with shape ``(N, 3, 3)``.
+        Camera-space covariance matrices with shape (N, 3, 3).
 
     Raises:
         TypeError: If an input is not a floating-point tensor.
@@ -70,20 +70,20 @@ def project_gaussian_covariances_camera_to_pixels(
         validate_values: Check tensor values, requiring CUDA synchronization.
             Set False only for trusted inputs; shape and dtype checks remain.
         covariances_c: Camera-space covariance matrices with shape
-            ``(N, 3, 3)``.
-        means_c: Camera-space Gaussian centers with shape ``(N, 3)``.
-        focal_lengths_px: Focal lengths ``(fx, fy)`` in pixels with shape
-            ``(2,)``.
+            (N, 3, 3).
+        means_c: Camera-space Gaussian centers with shape (N, 3).
+        focal_lengths_px: Focal lengths (fx, fy) in pixels with shape
+            (2,).
         tan_half_fov: Tangents of the horizontal and vertical half fields of
-            view with shape ``(2,)``.
-        guard_band_factor: Multiplier applied to ``tan_half_fov``. The official
-            implementation uses ``1.3``.
+            view with shape (2,).
+        guard_band_factor: Multiplier applied to tan_half_fov. The official
+            implementation uses 1.3.
         minimum_variance_px: Isotropic variance added to the two pixel-space
             covariance diagonal entries. The official implementation uses
-            ``0.3``.
+            0.3.
 
     Returns:
-        Pixel-space covariance matrices with shape ``(N, 2, 2)``.
+        Pixel-space covariance matrices with shape (N, 2, 2).
 
     Raises:
         TypeError: If a tensor input is not floating point.
@@ -184,20 +184,20 @@ def project_gaussian_covariances_world_to_pixels(
     configured minimum isotropic pixel variance is added.
 
     Args:
-        covariances_w: World-space covariance matrices with shape ``(N, 3, 3)``.
-        means_c: Camera-space Gaussian centers with shape ``(N, 3)``. Each
+        covariances_w: World-space covariance matrices with shape (N, 3, 3).
+        means_c: Camera-space Gaussian centers with shape (N, 3). Each
             center determines the projection Jacobian for the corresponding
             covariance.
-        rotation_wc: World-to-camera rotation matrix with shape ``(3, 3)``.
-        focal_lengths_px: Focal lengths ``(fx, fy)`` in pixels with shape
-            ``(2,)``.
+        rotation_wc: World-to-camera rotation matrix with shape (3, 3).
+        focal_lengths_px: Focal lengths (fx, fy) in pixels with shape
+            (2,).
         tan_half_fov: Tangents of the horizontal and vertical half fields of
-            view with shape ``(2,)``.
+            view with shape (2,).
         guard_band_factor: Field-of-view guard-band multiplier.
         minimum_variance_px: Isotropic variance added in pixel space.
 
     Returns:
-        Pixel-space covariance matrices with shape ``(N, 2, 2)``.
+        Pixel-space covariance matrices with shape (N, 2, 2).
 
     Raises:
         TypeError: If the inputs are not floating-point tensors.
@@ -226,15 +226,15 @@ def transform_gaussian_means_world_to_camera(
     """Express world-space Gaussian means in a camera coordinate frame.
 
     Args:
-        means_w: World-space Gaussian centers with shape ``(N, 3)``.
+        means_w: World-space Gaussian centers with shape (N, 3).
         camera: Camera providing the world-to-camera pose.
 
     Returns:
-        Camera-space Gaussian centers ``means_c`` with shape ``(N, 3)``. The
+        Camera-space Gaussian centers means_c with shape (N, 3). The
         final coordinate is signed camera depth.
 
     Raises:
-        ValueError: If ``means_w`` has an invalid shape or does not share the
+        ValueError: If means_w has an invalid shape or does not share the
             camera's device and dtype.
     """
     if means_w.ndim != 2 or means_w.shape[1] != 3:
@@ -252,16 +252,16 @@ def project_gaussian_means_camera_to_pixels(
     """Project camera-space Gaussian means into pixel coordinates.
 
     Args:
-        means_c: Camera-space Gaussian centers with shape ``(N, 3)``.
+        means_c: Camera-space Gaussian centers with shape (N, 3).
         camera: Camera providing the pinhole intrinsics.
 
     Returns:
-        A tuple containing pixel-space Gaussian centers ``means_px`` with
-        shape ``(N, 2)`` and signed camera depths ``depths_c`` with shape
-        ``(N,)``.
+        A tuple containing pixel-space Gaussian centers means_px with
+        shape (N, 2) and signed camera depths depths_c with shape
+        (N,).
 
     Raises:
-        ValueError: If ``means_c`` does not have shape ``(N, 3)``.
+        ValueError: If means_c does not have shape (N, 3).
     """
     if means_c.ndim != 2 or means_c.shape[1] != 3:
         raise ValueError(
@@ -278,17 +278,17 @@ def project_gaussian_means_world_to_pixels(
     """Transform and project world-space Gaussian means into one camera.
 
     Args:
-        means_w: World-space Gaussian centers with shape ``(N, 3)``.
+        means_w: World-space Gaussian centers with shape (N, 3).
         camera: Camera providing the world-to-camera pose and pinhole
             intrinsics.
 
     Returns:
-        A tuple containing camera-space centers ``means_c`` with shape
-        ``(N, 3)``, pixel-space centers ``means_px`` with shape ``(N, 2)``,
-        and signed camera depths ``depths_c`` with shape ``(N,)``.
+        A tuple containing camera-space centers means_c with shape
+        (N, 3), pixel-space centers means_px with shape (N, 2),
+        and signed camera depths depths_c with shape (N,).
 
     Raises:
-        ValueError: If ``means_w`` has an invalid shape or does not share the
+        ValueError: If means_w has an invalid shape or does not share the
             camera's device and dtype.
     """
     means_c = transform_gaussian_means_world_to_camera(

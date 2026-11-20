@@ -10,14 +10,14 @@ def l1_dssim_loss(
 ) -> torch.Tensor:
     """Compute the weighted L1 and D-SSIM reconstruction loss from 3DGS.
 
-    The loss is ``(1 - lambda_coef) * L1 + lambda_coef * (1 - SSIM)``.
-    The paper uses ``lambda_coef=0.2``. SSIM uses an 11-pixel Gaussian
+    The loss is (1 - lambda_coef) * L1 + lambda_coef * (1 - SSIM).
+    The paper uses lambda_coef=0.2. SSIM uses an 11-pixel Gaussian
     window with sigma 1.5 and a fixed data range of 1.0. TorchMetrics' border
     handling differs from the authors' zero-padded SSIM implementation.
 
     Args:
-        image_gt: Ground-truth RGB image of shape ``(3, H, W)`` or batch
-            of shape ``(N, 3, H, W)``. Must be floating point and normalized
+        image_gt: Ground-truth RGB image of shape (3, H, W) or batch
+            of shape (N, 3, H, W). Must be floating point and normalized
             to [0, 1], with H and W at least 6.
         image_pred: Predicted RGB images with the same shape, dtype, device,
             and normalization as image_gt. Pixel values are not checked or

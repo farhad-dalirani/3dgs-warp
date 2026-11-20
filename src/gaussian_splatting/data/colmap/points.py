@@ -10,24 +10,24 @@ def read_points3D_binary(path: str | Path) -> dict[int, ColmapPoint3DRecord]:
     """Read 3D points from a COLMAP binary model file.
 
     Args:
-        path: Path to the COLMAP ``points3D.bin`` file.
+        path: Path to the COLMAP points3D.bin file.
 
     Returns:
         A dictionary keyed by integer 3D point ID. Each value contains:
 
-        - ``xyz``: ``float64`` array of shape ``(3,)`` containing the point's
+        - xyz: float64 array of shape (3,) containing the point's
           coordinates in COLMAP world space.
-        - ``rgb``: ``uint8`` array of shape ``(3,)`` containing red, green,
+        - rgb: uint8 array of shape (3,) containing red, green,
           and blue values in the range 0--255.
-        - ``error``: Mean reprojection error in pixels across the point's
+        - error: Mean reprojection error in pixels across the point's
           observations.
-        - ``image_ids``: ``int32`` array of shape ``(N,)`` containing IDs of
+        - image_ids: int32 array of shape (N,) containing IDs of
           registered images that observe the point.
-        - ``point2D_idxs``: ``int32`` array of shape ``(N,)``. Element ``i``
-          indexes the corresponding feature in ``images[image_ids[i]]["xys"]``
-          and ``images[image_ids[i]]["point3D_ids"]``.
+        - point2D_idxs: int32 array of shape (N,). Element i
+          indexes the corresponding feature in images[image_ids[i]]["xys"]
+          and images[image_ids[i]]["point3D_ids"].
 
-        ``image_ids`` and ``point2D_idxs`` together form the point's COLMAP
+        image_ids and point2D_idxs together form the point's COLMAP
         observation track.
 
     Raises:

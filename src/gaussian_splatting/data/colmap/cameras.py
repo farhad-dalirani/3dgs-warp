@@ -64,17 +64,17 @@ def read_cameras_binary(path: str | Path) -> dict[int, ColmapCameraRecord]:
     """Read camera intrinsics from a COLMAP binary model file.
 
     Args:
-        path: Path to the COLMAP ``cameras.bin`` file.
+        path: Path to the COLMAP cameras.bin file.
 
     Returns:
         A dictionary keyed by integer camera ID. Each value contains:
 
-        - ``model``: COLMAP camera-model name, such as ``"PINHOLE"``.
-        - ``width``: Image width in pixels.
-        - ``height``: Image height in pixels.
-        - ``params``: One-dimensional ``float64`` array of intrinsic and
+        - model: COLMAP camera-model name, such as "PINHOLE".
+        - width: Image width in pixels.
+        - height: Image height in pixels.
+        - params: One-dimensional float64 array of intrinsic and
           distortion parameters in COLMAP model order. For example, PINHOLE
-          stores ``[fx, fy, cx, cy]``, where focal lengths and principal-point
+          stores [fx, fy, cx, cy], where focal lengths and principal-point
           coordinates are measured in pixels.
 
         Multiple images may reference the same camera ID when they share
@@ -122,11 +122,11 @@ def camera_params_to_dict(camera: ColmapCameraRecord) -> dict[str, float]:
     """Convert one COLMAP camera's parameter array to named values.
 
     Args:
-        camera: Camera dictionary returned by :func:`read_cameras_binary`.
+        camera: Camera dictionary returned by :func:read_cameras_binary.
 
     Returns:
-        A dictionary mapping model-specific names such as ``fx``, ``fy``,
-        ``cx``, ``cy``, and distortion coefficients to scalar values. Focal
+        A dictionary mapping model-specific names such as fx, fy,
+        cx, cy, and distortion coefficients to scalar values. Focal
         lengths and principal-point coordinates are measured in pixels.
 
     Raises:
@@ -156,13 +156,13 @@ def get_named_camera_params(
     """Convert parameter arrays for multiple COLMAP cameras to named values.
 
     Args:
-        cameras: Camera dictionary returned by :func:`read_cameras_binary`.
+        cameras: Camera dictionary returned by :func:read_cameras_binary.
 
     Returns:
         A dictionary keyed by camera ID. Each value is a dictionary mapping
         that camera model's parameter names to scalar values. For example, a
-        PINHOLE camera maps to ``{"fx": ..., "fy": ..., "cx": ..., "cy":
-        ...}``.
+        PINHOLE camera maps to {"fx": ..., "fy": ..., "cx": ..., "cy":
+        ...}.
     """
     return {
         camera_id: camera_params_to_dict(camera)

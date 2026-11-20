@@ -13,7 +13,7 @@ from gaussian_splatting.visualization import create_visualizer
 
 
 def configure_parser(parser: argparse.ArgumentParser) -> None:
-    """Register arguments for the ``visualize-dataset`` command."""
+    """Register arguments for the visualize-dataset command."""
     dataset_defaults = DatasetConfig(root_dir=Path("."))
     visualizer_defaults = VisualizerConfig()
 

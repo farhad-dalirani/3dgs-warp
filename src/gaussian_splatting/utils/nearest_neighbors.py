@@ -49,20 +49,20 @@ def nearest_neighbor_distances(
     """Find Euclidean distances to each point's nearest neighbors with Warp.
 
     Args:
-        points: Contiguous or non-contiguous CPU or CUDA ``float32`` tensor
-            with shape ``(N, 3)`` containing 3D point positions. The tensor is
+        points: Contiguous or non-contiguous CPU or CUDA float32 tensor
+            with shape (N, 3) containing 3D point positions. The tensor is
             detached because neighbor search is not differentiable.
         k: Number of neighbors to return for each point. Must satisfy
-            ``1 <= k < N``.
+            1 <= k < N.
 
     Returns:
-        ``float32`` tensor on the same device as ``points`` with shape
-        ``(N, k)``. Each row contains ascending Euclidean distances to
+        float32 tensor on the same device as points with shape
+        (N, k). Each row contains ascending Euclidean distances to
         neighbors other than the query point itself. Distinct points at
         identical positions may have zero distance.
 
     Raises:
-        TypeError: If ``k`` is not an integer.
+        TypeError: If k is not an integer.
         ValueError: If the point shape, point count, dtype, device, or values
             are invalid.
 

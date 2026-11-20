@@ -90,7 +90,7 @@ class Renderer:
 
         Returns:
             Black-background RGB image with shape
-            ``(3, camera.height, camera.width)`` on the model's device and with
+            (3, camera.height, camera.width) on the model's device and with
             the model's floating-point dtype.
 
         Raises:
@@ -99,7 +99,6 @@ class Renderer:
                 incompatible. CUDA rendering assumes finite model parameters
                 and skips synchronizing tensor-value checks.
         """
-
         all_means_w = gaussian_model.means_w
         # CUDA intermediates are produced by the renderer itself. Skip value
         # checks that read device scalars; direct utility calls stay validated.
@@ -230,33 +229,33 @@ class Renderer:
 
         Every input row represents one Gaussian-tile overlap. Rows must be
         grouped by tile and ordered from nearest to farthest inside each tile.
-        ``tile_ranges[t]`` supplies the half-open ``[start, end)`` interval for
-        tile ``t``; empty tiles use ``start == end``.
+        tile_ranges[t] supplies the half-open [start, end) interval for
+        tile t; empty tiles use start == end.
 
         For each tile, all pixels are evaluated together while Gaussians are
         traversed sequentially. The rasterizer evaluates the packed conic,
         multiplies its exponential falloff by opacity, clamps alpha to
-        ``maximum_alpha``, skips contributions below ``minimum_alpha``, and
+        maximum_alpha, skips contributions below minimum_alpha, and
         composites front-to-back. Pixel traversal stops when transmittance is
-        below ``minimum_transmittance``.
+        below minimum_transmittance.
 
         Args:
             image_width: Output image width in pixels.
             image_height: Output image height in pixels.
             tile_ranges: Half-open ranges into all sorted attribute tensors,
-                with shape ``(T, 2)`` and dtype ``torch.int64``. ``T`` must
-                equal the number of image tiles for ``self.tile_size``.
-            sorted_means_px: Duplicated projected centers with shape ``(M, 2)``.
+                with shape (T, 2) and dtype torch.int64. T must
+                equal the number of image tiles for self.tile_size.
+            sorted_means_px: Duplicated projected centers with shape (M, 2).
             sorted_covariances_px: Duplicated invertible projected covariances
-                with shape ``(M, 2, 2)``.
-            sorted_colors: Duplicated RGB colors with shape ``(M, 3)``.
+                with shape (M, 2, 2).
+            sorted_colors: Duplicated RGB colors with shape (M, 3).
             sorted_opacities: Duplicated activated opacities with shape
-                ``(M, 1)``.
+                (M, 1).
 
         Returns:
             Black-background RGB image with shape
-            ``(3, image_height, image_width)``. The result uses the device and
-            dtype of ``sorted_means_px``.
+            (3, image_height, image_width). The result uses the device and
+            dtype of sorted_means_px.
 
         Note:
             Uses the Warp rasterizer on CPU and CUDA with float32 attributes.
