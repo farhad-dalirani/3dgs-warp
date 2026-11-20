@@ -32,6 +32,7 @@ def create_gaussian_splatting_model(
     return GaussianSplattingModel(
         initial_pointcloud=pointcloud_on_device,
         initial_opacity=config.initial_opacity,
+        max_sh_degree=config.max_sh_degree,
     )
 
 

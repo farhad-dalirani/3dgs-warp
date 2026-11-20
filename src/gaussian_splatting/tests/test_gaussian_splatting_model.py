@@ -16,7 +16,11 @@ def test_initializes_trainable_gaussian_parameters() -> None:
 
     assert model.num_gaussians == 2
     assert model.means.requires_grad
-    assert model.colors.requires_grad
+    assert model.sh_dc.requires_grad
+    assert model.sh_rest.requires_grad
+    assert model.sh_dc.shape == (2, 1, 3)
+    assert model.sh_rest.shape == (2, 15, 3)
+    assert torch.count_nonzero(model.sh_rest) == 0
     assert model.quaternions.requires_grad
     assert model.opacity_logits.requires_grad
     assert model.log_scales.requires_grad
@@ -26,7 +30,7 @@ def test_initializes_trainable_gaussian_parameters() -> None:
     assert model.opacity_logits.dtype == model.dtype
     assert model.opacity_logits.device == model.device
     torch.testing.assert_close(model.means, xyz)
-    torch.testing.assert_close(model.colors, colors)
+    torch.testing.assert_close(model.evaluate_base_colors(), colors)
     torch.testing.assert_close(
         model.quaternions,
         torch.tensor([[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]]),
@@ -124,35 +128,61 @@ def test_covariances_w_have_expected_shape_and_are_differentiable() -> None:
     assert model.quaternions.grad is not None
 
 
-def test_evaluate_colors_returns_direct_rgb_with_gradient_connection() -> None:
-    colors = torch.tensor([[1.0, 0.5, 0.0], [0.0, 0.25, 1.0]])
+def test_evaluate_colors_starts_at_degree_zero_with_gradients() -> None:
+    """Train only the DC coefficient while the active degree is zero."""
+    colors = torch.tensor([[0.9, 0.5, 0.1], [0.1, 0.25, 0.9]])
     model = GaussianSplattingModel((torch.ones((2, 3)), colors))
 
     evaluated_colors = model.evaluate_colors(torch.randn((2, 3)))
     evaluated_colors.sum().backward()
 
-    assert evaluated_colors is model.colors
     torch.testing.assert_close(evaluated_colors, colors)
-    torch.testing.assert_close(model.colors.grad, torch.ones_like(colors))
+    assert model.active_sh_degree == 0
+    assert model.sh_rest.grad is None
+    torch.testing.assert_close(model.sh_dc.grad, torch.full((2, 1, 3), 0.28209479))
 
 
 def test_evaluate_base_colors_returns_direction_independent_rgb() -> None:
     colors = torch.tensor([[1.0, 0.5, 0.0], [0.0, 0.25, 1.0]])
     model = GaussianSplattingModel((torch.ones((2, 3)), colors))
 
-    base_colors = model.evaluate_base_colors()
+    with torch.no_grad():
+        model.sh_rest.fill_(0.2)
+    model.set_active_sh_degree(1)
 
-    assert base_colors is model.colors
-    torch.testing.assert_close(base_colors, colors)
+    torch.testing.assert_close(model.evaluate_base_colors(), colors)
 
 
-def test_appearance_parameters_exposes_named_rgb_parameter() -> None:
+def test_appearance_parameters_exposes_named_sh_parameters() -> None:
     model = GaussianSplattingModel((torch.ones((2, 3)), torch.full((2, 3), 0.5)))
 
     appearance_parameters = model.appearance_parameters
 
-    assert set(appearance_parameters) == {"colors"}
-    assert appearance_parameters["colors"] is model.colors
+    assert set(appearance_parameters) == {"sh_dc", "sh_rest"}
+    assert appearance_parameters["sh_dc"] is model.sh_dc
+    assert appearance_parameters["sh_rest"] is model.sh_rest
+
+
+def test_active_sh_degree_respects_configured_maximum() -> None:
+    """Allow explicit degree changes within the configured limit."""
+    model = create_gaussian_splatting_model(
+        (torch.ones((2, 3)), torch.full((2, 3), 0.5)),
+        GaussianSplattingModelConfig(device="cpu", max_sh_degree=2),
+    )
+
+    assert model.sh_rest.shape == (2, 8, 3)
+    assert model.active_sh_degree == 0
+    for degree in (2, 1, 0, 2):
+        model.set_active_sh_degree(degree)
+        assert model.active_sh_degree == degree
+
+    with pytest.raises(ValueError, match="model's maximum"):
+        model.set_active_sh_degree(3)
+    with pytest.raises(ValueError, match="between 0 and 3"):
+        model.set_active_sh_degree(-1)
+    with pytest.raises(TypeError, match="integer"):
+        model.set_active_sh_degree(True)
+    assert model.active_sh_degree == 2
 
 
 @pytest.mark.parametrize(
@@ -210,10 +240,11 @@ def test_state_summary_describes_model_parameters() -> None:
     assert summary["num_gaussians"] == 2
     assert summary["device"] == "cpu"
     assert summary["dtype"] == "float32"
-    assert summary["trainable_parameter_count"] == 28
+    assert summary["trainable_parameter_count"] == 118
     assert summary["parameter_shapes"] == {
         "means": (2, 3),
-        "colors": (2, 3),
+        "sh_dc": (2, 1, 3),
+        "sh_rest": (2, 15, 3),
         "quaternions": (2, 4),
         "opacity_logits": (2, 1),
         "log_scales": (2, 3),
@@ -285,7 +316,7 @@ def test_model_parameters_do_not_alias_input_tensors() -> None:
     colors.zero_()
 
     torch.testing.assert_close(model.means, torch.ones((2, 3)))
-    torch.testing.assert_close(model.colors, torch.full((2, 3), 0.5))
+    torch.testing.assert_close(model.evaluate_base_colors(), torch.full((2, 3), 0.5))
 
 
 @pytest.mark.parametrize(

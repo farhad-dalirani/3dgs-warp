@@ -118,8 +118,8 @@ class Visualizer:
     ) -> None:
         """Log the current Gaussian ellipsoids on Rerun's training timeline.
 
-        Gaussian means, axis scales, rotations, colors, and opacities are
-        detached and copied to CPU before logging. Model quaternions use
+        Gaussian means, axis scales, rotations, degree-zero colors, and
+        opacities are detached and copied to CPU before logging. Model quaternions use
         (w, x, y, z) order and are converted to Rerun's (x, y, z, w)
         convention.
 

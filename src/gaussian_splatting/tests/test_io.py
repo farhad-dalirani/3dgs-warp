@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 import torch
 
@@ -19,8 +21,11 @@ def make_model() -> GaussianSplattingModel:
     return model
 
 
-def test_save_and_load_gaussian_model_round_trip(tmp_path) -> None:
+def test_save_and_load_gaussian_model_round_trip(tmp_path: Path) -> None:
     model = make_model()
+    with torch.no_grad():
+        model.sh_rest.fill_(0.05)
+    model.set_active_sh_degree(2)
     path = tmp_path / "nested" / "model.pt"
 
     model.save(path)
@@ -29,9 +34,30 @@ def test_save_and_load_gaussian_model_round_trip(tmp_path) -> None:
     assert path.is_file()
     assert camera is None
     assert loaded.device == torch.device("cpu")
+    assert loaded.active_sh_degree == 2
+    assert loaded.max_sh_degree == 3
     for name, expected in model.state_dict().items():
         torch.testing.assert_close(loaded.state_dict()[name], expected)
         assert loaded.state_dict()[name].data_ptr() != expected.data_ptr()
+
+
+@pytest.mark.parametrize("missing_parameter", ["sh_dc", "sh_rest"])
+def test_load_requires_sh_coefficients(tmp_path: Path, missing_parameter: str) -> None:
+    """Require both SH parameter tensors in a saved model."""
+    parameters = make_model().state_dict()
+    del parameters[missing_parameter]
+    path = tmp_path / "missing_sh.pt"
+    torch.save(
+        {
+            "artifact_type": "gaussian_splatting_model",
+            "active_sh_degree": 0,
+            "parameter_state": parameters,
+        },
+        path,
+    )
+
+    with pytest.raises(KeyError, match=missing_parameter):
+        GaussianSplattingModel.load(path)
 
 
 def test_load_gaussian_model_rejects_wrong_artifact_type(tmp_path) -> None:

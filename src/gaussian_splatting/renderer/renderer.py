@@ -85,8 +85,8 @@ class Renderer:
             camera: Camera defining the output dimensions, intrinsics, and
                 world-to-camera pose. Its tensors must use the model's device
                 and dtype.
-            gaussian_model: Gaussian scene supplying geometry, RGB colors, and
-                activated opacities.
+            gaussian_model: Gaussian scene supplying geometry, spherical
+                harmonics for view-dependent colors, and activated opacities.
 
         Returns:
             Black-background RGB image with shape
@@ -195,14 +195,22 @@ class Renderer:
             validate_values=validate_values,
         )
 
-        # Gather projected centers in the same duplicated, front-to-back order.
-        _sorted_visible_indices = torch.searchsorted(
-            global_gaussian_indices,
-            _sorted_gaussian_indices.contiguous(),
+        # Evaluate colors once per Gaussian with tile coverage, then expand
+        # them to the same front-to-back order as the projected attributes.
+        contributing_rows, overlap_color_rows = torch.unique_consecutive(
+            covered_tiles.splat_indices, return_inverse=True
         )
+        contributing_ids = global_gaussian_indices[contributing_rows]
+        view_directions_w = all_means_w[contributing_ids] - camera.camera_center
+        contributing_colors = gaussian_model.evaluate_colors(
+            view_directions_w,
+            gaussian_indices=contributing_ids,
+            validate_values=validate_values,
+        )
+        _sorted_visible_indices = covered_tiles.splat_indices[_sort_order]
         _sorted_means_px = visible_means_px[_sorted_visible_indices]
         _sorted_covariances_px = visible_covariances_px[_sorted_visible_indices]
-        _sorted_colors = gaussian_model.evaluate_base_colors()[_sorted_gaussian_indices]
+        _sorted_colors = contributing_colors[overlap_color_rows[_sort_order]]
         _sorted_opacities = gaussian_model.opacities[_sorted_gaussian_indices]
 
         return self.rasterizer(

@@ -9,6 +9,7 @@ class GaussianSplattingModelConfig:
 
     initial_opacity: float = 0.1
     device: str = "auto"
+    max_sh_degree: int = 3
 
     def __post_init__(self) -> None:
         if not 0.0 < self.initial_opacity < 1.0:

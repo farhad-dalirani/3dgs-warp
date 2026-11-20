@@ -1,6 +1,8 @@
 import torch
 
 from gaussian_splatting.config import RendererConfig
+from gaussian_splatting.data.camera import Camera
+from gaussian_splatting.model import GaussianSplattingModel
 from gaussian_splatting.renderer.alignment import select_aligned, select_aligned_list
 from gaussian_splatting.renderer.culling import Culling
 from gaussian_splatting.renderer.factory import create_renderer
@@ -81,6 +83,41 @@ def test_create_renderer_uses_default_config() -> None:
     assert renderer.minimum_alpha == config.minimum_alpha
     assert renderer.maximum_alpha == config.maximum_alpha
     assert renderer.minimum_transmittance == config.minimum_transmittance
+
+
+def test_render_uses_active_sh_degree_and_camera_direction() -> None:
+    """Render different colors from opposite views once degree one is active."""
+    model = GaussianSplattingModel(
+        (torch.tensor([[0.0, 0.0, 4.0], [0.0, 0.0, -3.0]]), torch.full((2, 3), 0.5))
+    )
+    with torch.no_grad():
+        model.sh_rest[0, 2, 0] = 1.0
+        model.log_scales.fill_(-1.0)
+    renderer = create_renderer(RendererConfig(tile_size=4))
+
+    def render(translation_x: float) -> torch.Tensor:
+        camera = Camera(
+            width=8,
+            height=8,
+            fx=8.0,
+            fy=8.0,
+            cx=4.0,
+            cy=4.0,
+            rotation=torch.eye(3),
+            translation=torch.tensor([translation_x, 0.0, 0.0]),
+        )
+        return renderer.render(camera, model)
+
+    base_image = render(1.0)
+    torch.testing.assert_close(base_image[0], base_image[1])
+
+    model.set_active_sh_degree(1)
+    left_image, right_image = render(1.0), render(-1.0)
+    assert left_image[0].sum() < left_image[1].sum()
+    assert right_image[0].sum() > right_image[1].sum()
+    left_image[0].sum().backward()
+    assert model.sh_rest.grad[0, 2, 0] < 0
+    assert torch.count_nonzero(model.sh_rest.grad[1]) == 0
 
 
 def test_rasterizer_blends_one_gaussian_on_black_background() -> None:

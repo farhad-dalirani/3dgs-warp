@@ -1,3 +1,4 @@
+from math import isqrt
 from pathlib import Path
 
 import torch
@@ -5,6 +6,13 @@ import torch.nn as nn
 
 from gaussian_splatting.data.camera import Camera
 from gaussian_splatting.model.covariance import build_covariance_from_parameters
+from gaussian_splatting.model.spherical_harmonics import (
+    MAX_SH_DEGREE,
+    evaluate_sh_colors,
+    initialize_sh_coefficients,
+    sh_coefficient_count,
+    sh_dc_to_rgb,
+)
 from gaussian_splatting.utils.nearest_neighbors import nearest_neighbor_distances
 
 
@@ -18,23 +26,34 @@ class GaussianSplattingModel(nn.Module):
             must be normalized to the range 0--1.
         initial_opacity: Initial activated opacity shared by all Gaussians.
             Must be strictly between zero and one.
+        max_sh_degree: Highest allocated spherical-harmonic degree.
     """
 
     def __init__(
         self,
         initial_pointcloud: tuple[torch.Tensor, torch.Tensor],
         initial_opacity: float = 0.1,
+        max_sh_degree: int = MAX_SH_DEGREE,
     ) -> None:
+        """Initialize geometry and appearance with only the DC band active."""
         super().__init__()
         xyz, colors = initial_pointcloud
         self._validate_initial_pointcloud(xyz, colors)
 
         self.means = self._initialize_means(xyz=xyz)
-        self.colors = self._initialize_colors(colors=colors)
+
+        coefficients = initialize_sh_coefficients(colors.detach(), max_sh_degree)
+        self.sh_dc = nn.Parameter(coefficients[:, :1].contiguous())
+        self.sh_rest = nn.Parameter(coefficients[:, 1:].contiguous())
+        self.max_sh_degree = max_sh_degree
+        self._active_sh_degree = 0
+
         self.quaternions = self._initialize_quaternions()
+
         self.opacity_logits = self._initialize_opacity_logits(
             initial_opacity=initial_opacity
         )
+
         self.log_scales = self._initialize_log_scales(xyz=xyz)
 
         self.validate_parameter_shapes()
@@ -42,10 +61,6 @@ class GaussianSplattingModel(nn.Module):
     def _initialize_means(self, xyz: torch.Tensor) -> nn.Parameter:
         """Create the trainable Gaussian means from initial XYZ positions."""
         return nn.Parameter(xyz.detach().clone())
-
-    def _initialize_colors(self, colors: torch.Tensor) -> nn.Parameter:
-        """Create the trainable colors from initial normalized RGB values."""
-        return nn.Parameter(colors.detach().clone())
 
     def _initialize_quaternions(self) -> nn.Parameter:
         """Create trainable identity quaternions in (qw, qx, qy, qz) order."""
@@ -146,57 +161,74 @@ class GaussianSplattingModel(nn.Module):
 
     @property
     def appearance_parameters(self) -> dict[str, nn.Parameter]:
-        """Return trainable appearance tensors keyed by their semantic name.
+        """Return separate trainable tensors for DC and higher-order bands."""
+        return {"sh_dc": self.sh_dc, "sh_rest": self.sh_rest}
 
-        Optimizer and density-control code can use this collection without
-        depending on the current appearance representation. The RGB model has
-        one colors parameter; a future spherical-harmonics model can expose
-        separate DC and higher-order coefficient parameters instead.
-        """
-        return {"colors": self.colors}
+    @property
+    def active_sh_degree(self) -> int:
+        """Return the highest degree currently used for rendering."""
+        return self._active_sh_degree
 
-    def evaluate_base_colors(self) -> torch.Tensor:
-        """Return direction-independent RGB for inspection and diagnostics.
-
-        Direct RGB is entirely direction-independent. A future spherical-
-        harmonics representation will implement this interface using only its
-        degree-zero coefficient, deliberately excluding directional terms.
-
-        Returns:
-            Base RGB colors with shape (N, 3). No copy is made, so callers
-            may retain gradients when this method is used outside diagnostics.
-        """
-        return self.colors
-
-    def evaluate_colors(self, view_directions_w: torch.Tensor) -> torch.Tensor:
-        """Evaluate one RGB color per Gaussian for the requested view.
-
-        The current RGB representation is view-independent, so validated view
-        directions do not affect the returned colors. Keeping them in the
-        interface allows spherical harmonics to replace direct RGB without
-        changing renderer or training call sites.
+    def set_active_sh_degree(self, degree: int) -> None:
+        """Select the highest SH band used for rendering.
 
         Args:
-            view_directions_w: World-space viewing directions with shape
-                (N, 3), one per Gaussian. Directions need not be normalized;
-                a future directional appearance model is responsible for any
-                normalization it requires.
-
-        Returns:
-            The trainable direct RGB parameter with shape (N, 3). No copy
-            is made, so gradients propagate to colors.
+            degree: Active degree between zero and the model's maximum.
 
         Raises:
-            TypeError: If view_directions_w is not floating point.
-            ValueError: If its shape, device, or dtype does not match the
-                Gaussian means, or if it contains a non-finite value.
+            TypeError: If the degree is not an integer.
+            ValueError: If the degree is outside the supported range.
+        """
+        sh_coefficient_count(degree)
+        if degree > self.max_sh_degree:
+            raise ValueError("Active SH degree exceeds the model's maximum")
+        self._active_sh_degree = degree
+
+    def evaluate_base_colors(self) -> torch.Tensor:
+        """Decode the degree-zero coefficients for direction-independent RGB."""
+        return sh_dc_to_rgb(self.sh_dc[:, 0])
+
+    def evaluate_colors(
+        self,
+        view_directions_w: torch.Tensor,
+        *,
+        gaussian_indices: torch.Tensor | None = None,
+        degree: int | None = None,
+        validate_values: bool = True,
+    ) -> torch.Tensor:
+        """Evaluate RGB for the requested directions through the selected degree.
+
+        Args:
+            view_directions_w: World-space camera-to-Gaussian directions with
+                shape (N, 3). Directions need not be normalized.
+            gaussian_indices: Optional one-dimensional tensor of model rows
+                aligned with the directions. Defaults to all Gaussian rows.
+            degree: Highest band to include. Defaults to the active degree.
+            validate_values: Whether to check directions for finite values.
+
+        Returns:
+            Differentiable RGB tensor of shape (N, 3) in the model dtype.
+            Directional bands are evaluated in float32 by Warp.
+
+        Raises:
+            TypeError: If a tensor or degree has an incompatible dtype.
+            ValueError: If the degree, shape, device, or directions are invalid.
         """
         if not torch.is_floating_point(view_directions_w):
             raise TypeError("View directions must have a floating-point dtype")
-        if view_directions_w.shape != self.means.shape:
+        count = self.num_gaussians
+        if gaussian_indices is not None:
+            if gaussian_indices.ndim != 1 or gaussian_indices.device != self.device:
+                raise ValueError(
+                    "Gaussian indices must be a vector on the model device"
+                )
+            if gaussian_indices.dtype != torch.int64:
+                raise TypeError("Gaussian indices must have dtype torch.int64")
+            count = len(gaussian_indices)
+        if view_directions_w.shape != (count, 3):
             raise ValueError(
                 "Expected view_directions_w shape "
-                f"{tuple(self.means.shape)}, received {tuple(view_directions_w.shape)}"
+                f"{(count, 3)}, received {tuple(view_directions_w.shape)}"
             )
         if (
             view_directions_w.device != self.device
@@ -206,10 +238,24 @@ class GaussianSplattingModel(nn.Module):
                 "View directions and model parameters must use the same device "
                 "and dtype"
             )
-        if not torch.isfinite(view_directions_w).all():
+        if validate_values and not torch.isfinite(view_directions_w).all():
             raise ValueError("View directions must contain only finite values")
 
-        return self.colors
+        degree = self.active_sh_degree if degree is None else degree
+        coefficient_count = sh_coefficient_count(degree)
+        if degree > self.max_sh_degree:
+            raise ValueError("Requested SH degree exceeds the model's maximum")
+        dc = self.sh_dc if gaussian_indices is None else self.sh_dc[gaussian_indices]
+        if degree == 0:
+            return sh_dc_to_rgb(dc[:, 0])
+        higher_bands = self.sh_rest[:, : coefficient_count - 1]
+        if gaussian_indices is not None:
+            higher_bands = higher_bands[gaussian_indices]
+        return evaluate_sh_colors(
+            torch.cat((dc, higher_bands), dim=1).float(),
+            view_directions_w.float(),
+            degree,
+        ).to(dtype=self.dtype)
 
     @torch.no_grad()
     def state_summary(self) -> dict[str, object]:
@@ -251,7 +297,12 @@ class GaussianSplattingModel(nn.Module):
         """
         expected_shapes = {
             "means": (self.num_gaussians, 3),
-            "colors": (self.num_gaussians, 3),
+            "sh_dc": (self.num_gaussians, 1, 3),
+            "sh_rest": (
+                self.num_gaussians,
+                sh_coefficient_count(self.max_sh_degree) - 1,
+                3,
+            ),
             "quaternions": (self.num_gaussians, 4),
             "opacity_logits": (self.num_gaussians, 1),
             "log_scales": (self.num_gaussians, 3),
@@ -294,15 +345,13 @@ class GaussianSplattingModel(nn.Module):
             )
         if not torch.isfinite(xyz).all():
             raise ValueError("Point positions must contain only finite values")
-        if not torch.isfinite(colors).all():
-            raise ValueError("Point colors must contain only finite values")
-        if torch.any((colors < 0) | (colors > 1)):
-            raise ValueError("Point colors must be in the range [0, 1]")
 
     @classmethod
     def from_parameter_state(
         cls,
         parameter_state: dict[str, torch.Tensor],
+        *,
+        active_sh_degree: int = 0,
     ) -> "GaussianSplattingModel":
         """Construct a model directly from saved trainable parameters.
 
@@ -310,8 +359,9 @@ class GaussianSplattingModel(nn.Module):
         estimation. All tensors are cloned into new nn.Parameter objects.
 
         Args:
-            parameter_state: Mapping containing means, colors,
-                quaternions, opacity_logits, and log_scales.
+            parameter_state: Saved means, quaternions, opacity logits, log
+                scales, and the SH coefficient tensors sh_dc and sh_rest.
+            active_sh_degree: Highest SH degree used for rendering.
 
         Returns:
             Model containing independent copies of the supplied parameters.
@@ -324,7 +374,8 @@ class GaussianSplattingModel(nn.Module):
         """
         required_names = (
             "means",
-            "colors",
+            "sh_dc",
+            "sh_rest",
             "quaternions",
             "opacity_logits",
             "log_scales",
@@ -343,8 +394,18 @@ class GaussianSplattingModel(nn.Module):
         ):
             raise ValueError("Saved model parameters must use one device and dtype")
 
+        higher_bands = parameters["sh_rest"]
+        if higher_bands.ndim != 3:
+            raise RuntimeError("Saved higher-order SH coefficients must be 3D")
+        coefficient_count = higher_bands.shape[1] + 1
+        max_sh_degree = isqrt(coefficient_count) - 1
+        if sh_coefficient_count(max_sh_degree) != coefficient_count:
+            raise ValueError("Saved SH coefficients must contain complete bands")
+
         model = cls.__new__(cls)
         nn.Module.__init__(model)
+        model.max_sh_degree = max_sh_degree
+        model.set_active_sh_degree(active_sh_degree)
         for name, tensor in parameters.items():
             setattr(model, name, nn.Parameter(tensor.detach().clone()))
         model.validate_parameter_shapes()
@@ -367,6 +428,7 @@ class GaussianSplattingModel(nn.Module):
         torch.save(
             {
                 "artifact_type": "gaussian_splatting_model",
+                "active_sh_degree": self.active_sh_degree,
                 "parameter_state": {
                     name: tensor.detach().cpu()
                     for name, tensor in self.state_dict().items()
@@ -385,7 +447,8 @@ class GaussianSplattingModel(nn.Module):
         """Load trained Gaussian parameters and an optional stored camera.
 
         Args:
-            path: Model artifact created by :meth:save.
+            path: Model artifact containing the saved SH parameters and
+                active degree.
             device: Destination device or "auto". Automatic placement
                 selects CUDA when available and CPU otherwise.
 
@@ -419,7 +482,10 @@ class GaussianSplattingModel(nn.Module):
             if camera_state is not None
             else None
         )
-        return cls.from_parameter_state(state_on_device), camera
+        model = cls.from_parameter_state(
+            state_on_device, active_sh_degree=artifact["active_sh_degree"]
+        )
+        return model, camera
 
     @staticmethod
     def _resolve_load_device(device: str | torch.device) -> torch.device:
