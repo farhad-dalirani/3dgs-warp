@@ -1,8 +1,7 @@
 from numbers import Real
 
 import torch
-from torchmetrics.functional.image import structural_similarity_index_measure as ssim
-from torchmetrics.functional.regression import mean_absolute_error
+from torch.nn.functional import conv2d, l1_loss
 
 
 def l1_dssim_loss(
@@ -12,13 +11,12 @@ def l1_dssim_loss(
 
     The loss is (1 - lambda_coef) * L1 + lambda_coef * (1 - SSIM).
     The paper uses lambda_coef=0.2. SSIM uses an 11-pixel Gaussian
-    window with sigma 1.5 and a fixed data range of 1.0. TorchMetrics' border
-    handling differs from the authors' zero-padded SSIM implementation.
+    window with sigma 1.5, a fixed data range of 1.0, and zero padding.
 
     Args:
         image_gt: Ground-truth RGB image of shape (3, H, W) or batch
             of shape (N, 3, H, W). Must be floating point and normalized
-            to [0, 1], with H and W at least 6.
+            to [0, 1].
         image_pred: Predicted RGB images with the same shape, dtype, device,
             and normalization as image_gt. Pixel values are not checked or
             clamped, preserving gradients through predictions.
@@ -43,8 +41,8 @@ def l1_dssim_loss(
         raise ValueError("Images must have the same dtype and device")
     if image_gt.ndim not in (3, 4) or image_gt.shape[-3] != 3:
         raise ValueError("Images must have shape (3, H, W) or (N, 3, H, W)")
-    if image_gt.numel() == 0 or min(image_gt.shape[-2:]) < 6:
-        raise ValueError("Images must be nonempty with height and width at least 6")
+    if image_gt.numel() == 0:
+        raise ValueError("Images must be nonempty")
     if isinstance(lambda_coef, bool) or not isinstance(lambda_coef, Real):
         raise TypeError("lambda_coef must be a real number")
     if not 0.0 <= lambda_coef <= 1.0:
@@ -54,8 +52,53 @@ def l1_dssim_loss(
         image_gt = image_gt.unsqueeze(0)
         image_pred = image_pred.unsqueeze(0)
 
-    loss = (1.0 - lambda_coef) * mean_absolute_error(
-        preds=image_pred, target=image_gt
-    ) + lambda_coef * (1.0 - ssim(preds=image_pred, target=image_gt, data_range=1.0))
+    if lambda_coef == 0.0:
+        return l1_loss(image_pred, image_gt)
+    dssim = 1.0 - _structural_similarity(image_pred, image_gt)
+    return (1.0 - lambda_coef) * l1_loss(image_pred, image_gt) + lambda_coef * dssim
 
-    return loss
+
+def _structural_similarity(
+    prediction: torch.Tensor, target: torch.Tensor
+) -> torch.Tensor:
+    """Compute the mean structural similarity (SSIM) of RGB image batches.
+
+    Local statistics use a zero-padded 11 × 11 Gaussian window with a
+    standard deviation of 1.5 and a fixed image data range of 1.0.
+
+    Args:
+        prediction: Predicted RGB images as a floating-point tensor of shape
+            (N, 3, H, W) with values in [0, 1].
+        target: Ground-truth RGB images with the same shape, dtype, device,
+            and data range as prediction.
+
+    Returns:
+        Scalar tensor containing SSIM averaged over the batch, channels,
+        and spatial dimensions.
+    """
+    coordinates = torch.arange(-5, 6, device=prediction.device, dtype=prediction.dtype)
+    gaussian = torch.exp(-0.5 * (coordinates / 1.5).square())
+    gaussian = gaussian / gaussian.sum()
+    window = torch.outer(gaussian, gaussian).expand(3, 1, 11, 11).contiguous()
+
+    def local_mean(image: torch.Tensor) -> torch.Tensor:
+        return conv2d(image, window, padding=5, groups=3)
+
+    mean_pred = local_mean(prediction)
+    mean_target = local_mean(target)
+    mean_pred_sq = mean_pred.square()
+    mean_target_sq = mean_target.square()
+    mean_product = mean_pred * mean_target
+    var_pred = local_mean(prediction.square()) - mean_pred_sq
+    var_target = local_mean(target.square()) - mean_target_sq
+    covariance = local_mean(prediction * target) - mean_product
+
+    luminance_stabilizer = 0.01**2
+    contrast_stabilizer = 0.03**2
+    luminance = (2.0 * mean_product + luminance_stabilizer) / (
+        mean_pred_sq + mean_target_sq + luminance_stabilizer
+    )
+    contrast = (2.0 * covariance + contrast_stabilizer) / (
+        var_pred + var_target + contrast_stabilizer
+    )
+    return (luminance * contrast).mean()

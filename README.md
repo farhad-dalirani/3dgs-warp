@@ -87,6 +87,15 @@ visualization is implemented.
 
 ### Training
 
+To train the 3D Gaussian Splatting model, execute a training command similar to the following. Run `gaussian-splatting train --help` to view the available command-line overrides for customizing training.
+
+```bash
+gaussian-splatting train /path/to/scene --output-path outputs/training/model.pt
+```
+
+After training, the 3D Gaussian Splatting model is saved to the specified output path. The saved model contains the learned 3D Gaussian positions, scales, rotations, opacities, and spherical harmonic color coefficients.
+
+
 ### Inference
 
 ## Results
