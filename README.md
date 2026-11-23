@@ -99,6 +99,33 @@ To customize the evaluation interval, disable monitoring, or configure other set
 
 ### Inference
 
+Use inference to visualize trained 3D Gaussian models and render images from different viewpoints.
+
+Open a trained model in the interactive Viser viewer:
+
+```bash
+gaussian-splatting inference outputs/training/model.pt /path/to/scene
+```
+
+Open the localhost URL printed by the command. The renderer shows a smaller preview as you move and a sharper frame
+when you pause. Use `--max-view-size` to cap the full-quality image dimensions.
+
+Render the held-out COLMAP cameras to PNG with the same model.
+
+```bash
+gaussian-splatting inference outputs/training/model.pt /path/to/scene \
+  --split test --output-dir outputs/inference
+```
+
+Use `--split train` or `--split all` to select other views. Each PNG is named
+by its COLMAP image ID.
+
+For all rendering options, and other configuration overrides, see:
+
+```bash
+gaussian-splatting inference --help
+```
+
 ## Results
 
 ## License

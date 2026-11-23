@@ -198,6 +198,38 @@ def test_training_writes_tensorboard_scalars(colmap_scene: Path) -> None:
     assert events.Scalars("test/psnr")[-1].value > 0.0
 
 
+def test_inference_renders_held_out_colmap_view(colmap_scene: Path) -> None:
+    """Load a model artifact and render only the deterministic held-out view."""
+    dataset = create_colmap_dataset(DatasetConfig(colmap_scene))
+    model = GaussianSplattingModel(dataset.get_point_cloud())
+    model_path = colmap_scene / "model.pt"
+    model.save(model_path)
+    output_dir = colmap_scene / "rendered"
+
+    assert main(
+        [
+            "inference",
+            str(model_path),
+            str(colmap_scene),
+            "--device",
+            "cpu",
+            "--split",
+            "test",
+            "--image-downscale",
+            "2",
+            "--output-dir",
+            str(output_dir),
+        ]
+    ) == 0
+    (image_id,) = dataset.test_image_ids
+    (rendered_path,) = output_dir.glob("*.png")
+    assert rendered_path.name == f"{image_id:06d}.png"
+    with Image.open(rendered_path) as image:
+        assert image.mode == "RGB"
+        assert image.size == (10, 8)
+        assert image.getbbox() is not None
+
+
 def test_density_control_remaps_adam_rows_and_resets_opacity() -> None:
     """Exercise cloning, splitting, opacity and size pruning, and Adam state."""
     means = torch.arange(18, dtype=torch.float32).reshape(6, 3)

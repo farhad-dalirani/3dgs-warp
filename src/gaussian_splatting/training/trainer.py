@@ -244,16 +244,6 @@ def _resize_sample(sample: DatasetSample, downscale: int) -> DatasetSample:
             antialias=True,
         ).squeeze(0)
 
-    camera = sample.camera
-    scale_x = new_width / camera.width
-    scale_y = new_height / camera.height
-    resized_camera = replace(
-        camera,
-        width=new_width,
-        height=new_height,
-        fx=camera.fx * scale_x,
-        fy=camera.fy * scale_y,
-        cx=camera.cx * scale_x,
-        cy=camera.cy * scale_y,
+    return replace(
+        sample, pixels=pixels, camera=sample.camera.resized(new_width, new_height)
     )
-    return replace(sample, pixels=pixels, camera=resized_camera)

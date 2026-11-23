@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import torch
 
@@ -104,6 +104,28 @@ class Camera:
     def principal_point(self) -> torch.Tensor:
         """Return principal-point coordinates (cx, cy) in pixels."""
         return self.rotation.new_tensor([self.cx, self.cy])
+
+    def resized(self, width: int, height: int) -> "Camera":
+        """Scale the pixel intrinsics to a new image grid.
+
+        Args:
+            width: New image width in pixels.
+            height: New image height in pixels.
+
+        Returns:
+            Camera with the same pose and rescaled focal lengths and principal point.
+        """
+        scale_x = width / self.width
+        scale_y = height / self.height
+        return replace(
+            self,
+            width=width,
+            height=height,
+            fx=self.fx * scale_x,
+            fy=self.fy * scale_y,
+            cx=self.cx * scale_x,
+            cy=self.cy * scale_y,
+        )
 
     def tile_grid_size(self, tile_size: int) -> tuple[int, int]:
         """Return the number of tile columns and rows covering the image.
