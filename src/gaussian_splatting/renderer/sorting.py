@@ -48,10 +48,10 @@ def tile_ranges_from_sorted_ids(
             raise ValueError("sorted_tile_ids must be sorted in nondecreasing order")
 
     # Fixed-size search avoids bincount determining its output length on CUDA.
-    tiles = torch.arange(tile_count, device=sorted_tile_ids.device)
-    starts = torch.searchsorted(sorted_tile_ids, tiles, right=False)
-    ends = torch.searchsorted(sorted_tile_ids, tiles, right=True)
-    return torch.stack((starts, ends), dim=1)
+    # The start of the next tile is also the end of the current one.
+    tile_boundaries = torch.arange(tile_count + 1, device=sorted_tile_ids.device)
+    offsets = torch.searchsorted(sorted_tile_ids.contiguous(), tile_boundaries)
+    return torch.stack((offsets[:-1], offsets[1:]), dim=1)
 
 
 def sort_gaussians_by_tile_and_depth(

@@ -4,7 +4,7 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class TrainingConfig:
-    """Settings for fixed-count Gaussian splatting training.
+    """Settings for Gaussian splatting training.
 
     Each completed warm-up milestone doubles the training resolution until
     images reach the requested base resolution.

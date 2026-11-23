@@ -4,9 +4,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class OptimizationConfig:
-    """
-    Adam optimizer settings
-    """
+    """Adam and adaptive density control settings."""
 
     position_lr_init: float = 0.00016
     position_lr_final: float = 0.0000016
@@ -18,9 +16,16 @@ class OptimizationConfig:
     rotation_lr: float = 0.001
     adam_epsilon: float = 1e-15
     scene_extent_multiplier: float = 1.1
+    adaptive_density: bool = True
+    densify_from_iter: int = 500
+    densify_until_iter: int = 15_000
+    densification_interval: int = 100
+    densify_grad_threshold: float = 0.0002
+    percent_dense: float = 0.01
+    opacity_reset_interval: int = 3_000
 
     def __post_init__(self) -> None:
-        """Validate the learning rates and schedule."""
+        """Validate the optimizer and density schedules."""
         for name in (
             "position_lr_init",
             "position_lr_final",
@@ -35,12 +40,25 @@ class OptimizationConfig:
                 raise ValueError(f"{name} must be finite and nonnegative")
         if (self.position_lr_init == 0.0) != (self.position_lr_final == 0.0):
             raise ValueError("Position learning rates must both be positive or zero")
-        if (
-            type(self.position_lr_max_steps) is not int
-            or self.position_lr_max_steps <= 0
+        for name in (
+            "position_lr_max_steps",
+            "densify_until_iter",
+            "densification_interval",
+            "opacity_reset_interval",
         ):
-            raise ValueError("position_lr_max_steps must be a positive integer")
-        for name in ("adam_epsilon", "scene_extent_multiplier"):
+            value = getattr(self, name)
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        if type(self.densify_from_iter) is not int or not (
+            0 <= self.densify_from_iter < self.densify_until_iter
+        ):
+            raise ValueError("densify_from_iter must be in [0, densify_until_iter)")
+        for name in (
+            "adam_epsilon",
+            "scene_extent_multiplier",
+            "densify_grad_threshold",
+            "percent_dense",
+        ):
             value = getattr(self, name)
             if not math.isfinite(value) or value <= 0.0:
                 raise ValueError(f"{name} must be finite and positive")

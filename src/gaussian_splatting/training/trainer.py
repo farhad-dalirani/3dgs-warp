@@ -9,12 +9,17 @@ from gaussian_splatting.config import OptimizationConfig, TrainingConfig
 from gaussian_splatting.data import ColmapDataset, DatasetSample
 from gaussian_splatting.model import GaussianSplattingModel
 from gaussian_splatting.renderer.renderer import Renderer
+from gaussian_splatting.training.densification import (
+    DensityStatistics,
+    densify_and_prune,
+)
 from gaussian_splatting.training.losses import l1_dssim_loss
 from gaussian_splatting.training.optimization import (
     compute_scene_extent,
     create_optimizer,
     position_learning_rate,
 )
+from gaussian_splatting.training.optimizer_state import reset_opacity
 
 
 def train(
@@ -31,7 +36,7 @@ def train(
         model: Initialized Gaussian parameters to optimize.
         renderer: Differentiable renderer for the training views.
         config: Iteration, image resolution, loss, and logging settings.
-        optimization_config: Adam and position learning-rate settings.
+        optimization_config: Adam, position learning-rate, and density settings.
 
     Raises:
         ValueError: If the training split is empty.
@@ -50,6 +55,10 @@ def train(
     )
     generator = torch.Generator(device="cpu").manual_seed(config.seed)
     view_queue: list[int] = []
+    density_stats = None
+    if optimization_config.adaptive_density:
+        density_stats = DensityStatistics(model)
+        split_generator = torch.Generator(device=model.device).manual_seed(config.seed)
 
     with tqdm(
         range(1, config.iterations + 1),
@@ -79,13 +88,40 @@ def train(
                 min(iteration // config.sh_degree_interval, model.max_sh_degree)
             )
             optimizer.zero_grad(set_to_none=True)
-            prediction = renderer.render(sample.camera, model)
+            if iteration == optimization_config.densify_until_iter:
+                density_stats = None
+            if density_stats is None:
+                prediction = renderer.render(sample.camera, model)
+            else:
+                prediction, screen_stats = renderer.render_with_stats(
+                    sample.camera, model
+                )
             loss = l1_dssim_loss(sample.pixels, prediction, config.lambda_dssim)
             loss.backward()
 
-            # TODO: Accumulate screen-space gradients and apply scheduled
-            # cloning, splitting, pruning, and opacity resets here.
+            if density_stats is not None:
+                density_stats.accumulate(screen_stats, sample.camera)
+                del screen_stats
+
+            # Finish the update while gradients still refer to the old rows.
             optimizer.step()
+            if density_stats is not None:
+                if (
+                    iteration > optimization_config.densify_from_iter
+                    and iteration % optimization_config.densification_interval == 0
+                ):
+                    densify_and_prune(
+                        model,
+                        optimizer,
+                        density_stats,
+                        optimization_config,
+                        scene_extent,
+                        iteration,
+                        split_generator,
+                    )
+                    density_stats = DensityStatistics(model)
+                if iteration % optimization_config.opacity_reset_interval == 0:
+                    reset_opacity(model, optimizer)
 
             if config.show_progress and (
                 iteration % config.log_interval == 0 or iteration == config.iterations

@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 import torch
 
 from gaussian_splatting.data.camera import Camera
@@ -22,6 +24,16 @@ from gaussian_splatting.renderer.sorting import (
 from gaussian_splatting.renderer.tiling import (
     prepare_splat_tile_coverage,
 )
+
+
+@dataclass(frozen=True)
+class ScreenSpaceStats:
+    """Projected means and footprints for Gaussians with tile coverage."""
+
+    means_px: torch.Tensor
+    visible_rows: torch.Tensor
+    gaussian_ids: torch.Tensor
+    radii_px: torch.Tensor
 
 
 class Renderer:
@@ -99,6 +111,25 @@ class Renderer:
                 incompatible. CUDA rendering assumes finite model parameters
                 and skips synchronizing tensor-value checks.
         """
+        image, _ = self._render(camera, gaussian_model, collect_stats=False)
+        return image
+
+    def render_with_stats(
+        self, camera: Camera, gaussian_model: GaussianSplattingModel
+    ) -> tuple[torch.Tensor, ScreenSpaceStats]:
+        """Render RGB and retain projected-mean gradients for density control."""
+        image, stats = self._render(camera, gaussian_model, collect_stats=True)
+        assert stats is not None
+        return image, stats
+
+    def _render(
+        self,
+        camera: Camera,
+        gaussian_model: GaussianSplattingModel,
+        *,
+        collect_stats: bool,
+    ) -> tuple[torch.Tensor, ScreenSpaceStats | None]:
+        """Share the rendering pipeline with and without training statistics."""
         all_means_w = gaussian_model.means_w
         # CUDA intermediates are produced by the renderer itself. Skip value
         # checks that read device scalars; direct utility calls stay validated.
@@ -159,7 +190,7 @@ class Renderer:
 
         # Calculate each splat's screen bounds and covered image tiles.
         largest_eigenvalues = largest_eigenvalues_2d(visible_covariances_px)
-        _, _, covered_tiles = prepare_splat_tile_coverage(
+        radii_px, _, covered_tiles = prepare_splat_tile_coverage(
             means_px=visible_means_px,
             largest_eigenvalues=largest_eigenvalues,
             image_width=camera.width,
@@ -213,7 +244,18 @@ class Renderer:
         _sorted_colors = contributing_colors[overlap_color_rows[_sort_order]]
         _sorted_opacities = gaussian_model.opacities[_sorted_gaussian_indices]
 
-        return self.rasterizer(
+        stats = None
+        if collect_stats:
+            if visible_means_px.requires_grad:
+                visible_means_px.retain_grad()
+            stats = ScreenSpaceStats(
+                visible_means_px,
+                contributing_rows,
+                contributing_ids,
+                radii_px.detach()[contributing_rows],
+            )
+
+        image = self.rasterizer(
             image_width=camera.width,
             image_height=camera.height,
             tile_ranges=_tile_ranges,
@@ -222,6 +264,7 @@ class Renderer:
             sorted_colors=_sorted_colors,
             sorted_opacities=_sorted_opacities,
         )
+        return image, stats
 
     def rasterizer(
         self,

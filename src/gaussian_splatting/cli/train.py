@@ -1,7 +1,7 @@
 import argparse
 from pathlib import Path
 
-from gaussian_splatting.cli.arguments import positive_int, unit_float
+from gaussian_splatting.cli.arguments import positive_float, positive_int, unit_float
 from gaussian_splatting.config import (
     DatasetConfig,
     GaussianSplattingModelConfig,
@@ -20,6 +20,7 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
     dataset_defaults = DatasetConfig(root_dir=Path("."))
     model_defaults = GaussianSplattingModelConfig()
     training_defaults = TrainingConfig()
+    optimization_defaults = OptimizationConfig()
 
     parser.add_argument("dataset_root", type=Path, help="Root of the COLMAP scene.")
     parser.add_argument(
@@ -94,6 +95,49 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
         default=training_defaults.show_progress,
         help="Show training progress and loss.",
     )
+    density = parser.add_argument_group("adaptive density control")
+    density.add_argument(
+        "--adaptive-density",
+        action=argparse.BooleanOptionalAction,
+        default=optimization_defaults.adaptive_density,
+        help="Clone, split, and prune Gaussians during training.",
+    )
+    density.add_argument(
+        "--densify-from-iter",
+        type=int,
+        default=optimization_defaults.densify_from_iter,
+        help="Densify only after this iteration.",
+    )
+    density.add_argument(
+        "--densify-until-iter",
+        type=positive_int,
+        default=optimization_defaults.densify_until_iter,
+        help="Stop density control at this iteration.",
+    )
+    density.add_argument(
+        "--densification-interval",
+        type=positive_int,
+        default=optimization_defaults.densification_interval,
+        help="Steps between density updates.",
+    )
+    density.add_argument(
+        "--densify-grad-threshold",
+        type=positive_float,
+        default=optimization_defaults.densify_grad_threshold,
+        help="Minimum average normalized screen-space gradient for densification.",
+    )
+    density.add_argument(
+        "--percent-dense",
+        type=positive_float,
+        default=optimization_defaults.percent_dense,
+        help="Scene extent fraction above which a Gaussian is split when densified.",
+    )
+    density.add_argument(
+        "--opacity-reset-interval",
+        type=positive_int,
+        default=optimization_defaults.opacity_reset_interval,
+        help="Steps between opacity resets.",
+    )
     parser.set_defaults(handler=run)
 
 
@@ -109,6 +153,15 @@ def run(args: argparse.Namespace) -> int:
         output_path=args.output_path,
         show_progress=args.progress,
     )
+    optimization_config = OptimizationConfig(
+        adaptive_density=args.adaptive_density,
+        densify_from_iter=args.densify_from_iter,
+        densify_until_iter=args.densify_until_iter,
+        densification_interval=args.densification_interval,
+        densify_grad_threshold=args.densify_grad_threshold,
+        percent_dense=args.percent_dense,
+        opacity_reset_interval=args.opacity_reset_interval,
+    )
     dataset = create_colmap_dataset(
         DatasetConfig(
             root_dir=args.dataset_root,
@@ -123,7 +176,7 @@ def run(args: argparse.Namespace) -> int:
             device=args.device, max_sh_degree=args.max_sh_degree
         ),
     )
-    train(dataset, model, create_renderer(), config, OptimizationConfig())
+    train(dataset, model, create_renderer(), config, optimization_config)
     model.save(config.output_path)
     print(f"Saved {model.num_gaussians} Gaussians to {config.output_path}")
     return 0
