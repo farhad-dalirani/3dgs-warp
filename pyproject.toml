@@ -19,6 +19,7 @@ dependencies = [
     "numpy",
     "Pillow",
     "tqdm",
+    "tensorboard",
     "torch",          # CPU version; GPU is installed separately via Makefile
     "torchvision",     # CPU version; GPU is installed separately via Makefile
     "torchmetrics[image]",

@@ -1,7 +1,14 @@
 import argparse
+import signal
 from pathlib import Path
+from types import FrameType
 
-from gaussian_splatting.cli.arguments import positive_float, positive_int, unit_float
+from gaussian_splatting.cli.arguments import (
+    optional_positive_int,
+    positive_float,
+    positive_int,
+    unit_float,
+)
 from gaussian_splatting.config import (
     DatasetConfig,
     GaussianSplattingModelConfig,
@@ -90,10 +97,42 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
         help="Path for the trained model artifact.",
     )
     parser.add_argument(
+        "--save-interval",
+        type=optional_positive_int,
+        default=training_defaults.save_interval,
+        metavar="STEPS|none",
+        help="Save after the first update and every N steps. Use 'none' to disable.",
+    )
+    parser.add_argument(
         "--progress",
         action=argparse.BooleanOptionalAction,
         default=training_defaults.show_progress,
         help="Show training progress and loss.",
+    )
+    logging = parser.add_argument_group("TensorBoard logging")
+    logging.add_argument(
+        "--tensorboard",
+        action=argparse.BooleanOptionalAction,
+        default=training_defaults.tensorboard,
+        help="Log training metrics and evaluate held-out views.",
+    )
+    logging.add_argument(
+        "--tensorboard-log-dir",
+        type=Path,
+        default=training_defaults.tensorboard_log_dir,
+        help="TensorBoard runs directory. Defaults to tensorboard beside the model.",
+    )
+    logging.add_argument(
+        "--log-interval",
+        type=positive_int,
+        default=training_defaults.log_interval,
+        help="Steps between training scalar and progress updates.",
+    )
+    logging.add_argument(
+        "--eval-interval",
+        type=positive_int,
+        default=training_defaults.eval_interval,
+        help="Steps between held-out evaluations when TensorBoard is enabled.",
     )
     density = parser.add_argument_group("adaptive density control")
     density.add_argument(
@@ -152,6 +191,11 @@ def run(args: argparse.Namespace) -> int:
         resolution_warmup_steps=tuple(args.resolution_warmup_steps),
         output_path=args.output_path,
         show_progress=args.progress,
+        save_interval=args.save_interval,
+        tensorboard=args.tensorboard,
+        tensorboard_log_dir=args.tensorboard_log_dir,
+        log_interval=args.log_interval,
+        eval_interval=args.eval_interval,
     )
     optimization_config = OptimizationConfig(
         adaptive_density=args.adaptive_density,
@@ -176,7 +220,50 @@ def run(args: argparse.Namespace) -> int:
             device=args.device, max_sh_degree=args.max_sh_degree
         ),
     )
-    train(dataset, model, create_renderer(), config, optimization_config)
-    model.save(config.output_path)
-    print(f"Saved {model.num_gaussians} Gaussians to {config.output_path}")
-    return 0
+    stop_signal: int | None = None
+    last_saved_step = 0
+
+    def request_stop(signum: int, _frame: FrameType | None) -> None:
+        nonlocal stop_signal
+        if stop_signal is None:
+            stop_signal = signum
+
+    def save_if_due(step: int) -> None:
+        nonlocal last_saved_step
+        interval = config.save_interval
+        if step == config.iterations or (
+            interval is not None and (step == 1 or step % interval == 0)
+        ):
+            model.save(config.output_path)
+            last_saved_step = step
+
+    previous_handlers = {
+        sig: signal.signal(sig, request_stop) for sig in (signal.SIGINT, signal.SIGTERM)
+    }
+    try:
+        if config.tensorboard:
+            print(f"TensorBoard logs: {config.tensorboard_root}")
+        completed = train(
+            dataset,
+            model,
+            create_renderer(),
+            config,
+            optimization_config,
+            should_stop=lambda: stop_signal is not None,
+            on_iteration_end=save_if_due,
+        )
+        if completed > last_saved_step:
+            model.save(config.output_path)
+        if completed:
+            print(
+                f"Saved {model.num_gaussians} Gaussians at step {completed} "
+                f"to {config.output_path}"
+            )
+        if stop_signal is not None:
+            if not completed:
+                print("Training stopped before completing an update.")
+            return 128 + stop_signal
+        return 0
+    finally:
+        for sig, previous_handler in previous_handlers.items():
+            signal.signal(sig, previous_handler)

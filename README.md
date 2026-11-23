@@ -86,6 +86,16 @@ gaussian-splatting train /path/to/scene --output-path outputs/training/model.pt
 
 After training, the 3D Gaussian Splatting model is saved to the specified output path. The saved model contains the learned 3D Gaussian positions, scales, rotations, opacities, and spherical harmonic color coefficients.
 
+Checkpoints are saved every 1,000 steps and on graceful shutdown.
+
+Morover, TensorBoard logs training metrics and evaluation results by default.
+
+```bash
+tensorboard --logdir outputs/training/tensorboard
+```
+
+To customize the evaluation interval, disable monitoring, or configure other settings, see `--help`.
+
 
 ### Inference
 

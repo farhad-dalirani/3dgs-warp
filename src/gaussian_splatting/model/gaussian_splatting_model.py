@@ -1,5 +1,6 @@
 from math import isqrt
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import torch
 import torch.nn as nn
@@ -414,6 +415,8 @@ class GaussianSplattingModel(nn.Module):
     def save(self, path: str | Path, camera: "Camera | None" = None) -> None:
         """Save the trained Gaussian parameters and an optional default camera.
 
+        Replace the destination atomically after writing the full artifact.
+
         Args:
             path: Destination file. Missing parent directories are created.
             camera: Optional camera to store alongside the Gaussian model.
@@ -425,18 +428,30 @@ class GaussianSplattingModel(nn.Module):
         """
         destination = Path(path)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        torch.save(
-            {
-                "artifact_type": "gaussian_splatting_model",
-                "active_sh_degree": self.active_sh_degree,
-                "parameter_state": {
-                    name: tensor.detach().cpu()
-                    for name, tensor in self.state_dict().items()
-                },
-                "camera": camera.to_state() if camera is not None else None,
-            },
-            destination,
+        temporary = NamedTemporaryFile(
+            mode="wb",
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            delete=False,
         )
+        temporary_path = Path(temporary.name)
+        try:
+            with temporary:
+                torch.save(
+                    {
+                        "artifact_type": "gaussian_splatting_model",
+                        "active_sh_degree": self.active_sh_degree,
+                        "parameter_state": {
+                            name: tensor.detach().cpu()
+                            for name, tensor in self.state_dict().items()
+                        },
+                        "camera": camera.to_state() if camera is not None else None,
+                    },
+                    temporary,
+                )
+            temporary_path.replace(destination)
+        finally:
+            temporary_path.unlink(missing_ok=True)
 
     @classmethod
     def load(

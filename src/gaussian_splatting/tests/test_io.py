@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 import torch
@@ -39,6 +40,27 @@ def test_save_and_load_gaussian_model_round_trip(tmp_path: Path) -> None:
     for name, expected in model.state_dict().items():
         torch.testing.assert_close(loaded.state_dict()[name], expected)
         assert loaded.state_dict()[name].data_ptr() != expected.data_ptr()
+
+
+def test_failed_model_save_preserves_previous_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the previous model if writing a replacement fails."""
+    model = make_model()
+    path = tmp_path / "model.pt"
+    model.save(path)
+    original_bytes = path.read_bytes()
+
+    def fail_save(_artifact: object, file: BinaryIO) -> None:
+        file.write(b"partial model")
+        raise OSError("write failed")
+
+    monkeypatch.setattr(torch, "save", fail_save)
+    with pytest.raises(OSError, match="write failed"):
+        model.save(path)
+
+    assert path.read_bytes() == original_bytes
+    assert list(tmp_path.iterdir()) == [path]
 
 
 @pytest.mark.parametrize("missing_parameter", ["sh_dc", "sh_rest"])

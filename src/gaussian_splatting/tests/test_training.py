@@ -1,3 +1,4 @@
+import signal
 import struct
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from PIL import Image
 from gaussian_splatting.cli.main import main
 from gaussian_splatting.config import DatasetConfig, OptimizationConfig
 from gaussian_splatting.data import create_colmap_dataset
+from gaussian_splatting.data.camera import Camera
 from gaussian_splatting.model import GaussianSplattingModel
 from gaussian_splatting.renderer.factory import create_renderer
 from gaussian_splatting.training.densification import (
@@ -19,11 +21,9 @@ from gaussian_splatting.training.optimization import create_optimizer
 from gaussian_splatting.training.optimizer_state import reset_opacity
 
 
-@pytest.mark.parametrize("adaptive_density", [False, True])
-def test_training_cli_fits_and_saves_gaussians(
-    tmp_path: Path, adaptive_density: bool
-) -> None:
-    """Exercise COLMAP loading, scheduled splitting, and model I/O."""
+@pytest.fixture
+def colmap_scene(tmp_path: Path) -> Path:
+    """Write a two-view COLMAP scene for training command tests."""
     images = tmp_path / "images"
     sparse = tmp_path / "sparse" / "0"
     images.mkdir()
@@ -50,8 +50,15 @@ def test_training_cli_fits_and_saves_gaussians(
         + struct.pack("<QdddBBBdQ", 1, -0.3, 0, 2, 220, 200, 180, 0, 0)
         + struct.pack("<QdddBBBdQ", 2, 0.3, 0, 2, 200, 220, 180, 0, 0)
     )
+    return tmp_path
 
-    output_path = tmp_path / "output" / "model.pt"
+
+@pytest.mark.parametrize("adaptive_density", [False, True])
+def test_training_cli_fits_and_saves_gaussians(
+    colmap_scene: Path, adaptive_density: bool
+) -> None:
+    """Exercise COLMAP loading, scheduled splitting, and model I/O."""
+    output_path = colmap_scene / "output" / "model.pt"
     density_args = (
         [
             "--densify-from-iter",
@@ -70,7 +77,7 @@ def test_training_cli_fits_and_saves_gaussians(
         main(
             [
                 "train",
-                str(tmp_path),
+                str(colmap_scene),
                 "--device",
                 "cpu",
                 "--test-fraction",
@@ -87,6 +94,7 @@ def test_training_cli_fits_and_saves_gaussians(
                 "--output-path",
                 str(output_path),
                 "--no-progress",
+                "--no-tensorboard",
                 *density_args,
             ]
         )
@@ -97,11 +105,12 @@ def test_training_cli_fits_and_saves_gaussians(
     assert trained_model.active_sh_degree == 1
     assert trained_model.num_gaussians == (4 if adaptive_density else 2)
     assert torch.count_nonzero(trained_model.sh_rest) > 0
+    assert not (output_path.parent / "tensorboard").exists()
 
     if adaptive_density:
         return
 
-    dataset = create_colmap_dataset(DatasetConfig(tmp_path, test_fraction=0.0))
+    dataset = create_colmap_dataset(DatasetConfig(colmap_scene, test_fraction=0.0))
     initial_model = GaussianSplattingModel(dataset.get_point_cloud(), max_sh_degree=1)
     renderer = create_renderer()
     with torch.no_grad():
@@ -111,6 +120,82 @@ def test_training_cli_fits_and_saves_gaussians(
             assert l1_dssim_loss(sample.pixels, trained, 0.2) < l1_dssim_loss(
                 sample.pixels, initial, 0.2
             )
+
+
+@pytest.mark.parametrize("stop_signal", [signal.SIGINT, signal.SIGTERM])
+def test_training_saves_latest_update_after_signal(
+    colmap_scene: Path, stop_signal: signal.Signals, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Request a stop during rendering and verify the in-flight update is saved."""
+    output_path = colmap_scene / "output" / "model.pt"
+    renderer = create_renderer()
+    render = renderer.render
+    render_count = 0
+    first_saved_means = None
+
+    def render_and_interrupt(
+        camera: Camera, model: GaussianSplattingModel
+    ) -> torch.Tensor:
+        nonlocal render_count, first_saved_means
+        render_count += 1
+        if render_count == 2:
+            snapshot, _ = GaussianSplattingModel.load(output_path)
+            first_saved_means = snapshot.means.detach()
+            signal.raise_signal(stop_signal)
+        return render(camera, model)
+
+    monkeypatch.setattr(renderer, "render", render_and_interrupt)
+    monkeypatch.setattr(
+        "gaussian_splatting.cli.train.create_renderer", lambda: renderer
+    )
+    saved_handler = signal.getsignal(stop_signal)
+    status = main(
+        [
+            "train", str(colmap_scene),
+            "--device", "cpu",
+            "--test-fraction", "0",
+            "--iterations", "8",
+            "--save-interval", "4",
+            "--output-path", str(output_path),
+            "--no-adaptive-density", "--no-progress", "--no-tensorboard",
+        ]
+    )
+    assert status == 128 + stop_signal
+    assert signal.getsignal(stop_signal) == saved_handler
+    assert render_count == 2
+    assert first_saved_means is not None
+    model, _ = GaussianSplattingModel.load(output_path)
+    assert not torch.equal(model.means, first_saved_means)
+
+
+def test_training_writes_tensorboard_scalars(colmap_scene: Path) -> None:
+    """Read actual event files and verify run tags and evaluation steps."""
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+
+    output_path = colmap_scene / "output" / "model.pt"
+    assert main(
+        [
+            "train", str(colmap_scene),
+            "--device", "cpu",
+            "--iterations", "3",
+            "--eval-interval", "2",
+            "--log-interval", "1",
+            "--save-interval", "none",
+            "--output-path", str(output_path),
+            "--no-progress",
+        ]
+    ) == 0
+    (run_dir,) = (output_path.parent / "tensorboard").iterdir()
+    events = EventAccumulator(str(run_dir)).Reload()
+    tags = events.Tags()["scalars"]
+    assert set(tags) >= {
+        "train/loss", "train/image_downscale", "test/loss", "test/psnr",
+        "learning_rate/means", "learning_rate/opacity_logits", "model/gaussians",
+        "model/sh_degree",
+    }
+    assert [event.step for event in events.Scalars("train/loss")] == [1, 2, 3]
+    assert [event.step for event in events.Scalars("test/loss")] == [2, 3]
+    assert events.Scalars("test/psnr")[-1].value > 0.0
 
 
 def test_density_control_remaps_adam_rows_and_resets_opacity() -> None:
