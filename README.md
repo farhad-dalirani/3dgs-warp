@@ -10,7 +10,7 @@ The goal is to provide a clean, accessible, and extensible codebase for understa
 - **Fully configurable**: training, rendering, optimization, and model parameters can be easily customized.
 - **Easy to modify and extend**: the codebase is structured with experimentation and research in mind.
 - **Thoroughly documented**: implementations are accompanied by documentation to make the underlying ideas and algorithms easier to follow.
-- **Interactive visualization**: visualize input datasets, monitor training and optimization step by step, and inspect rendered results in Rerun, including COLMAP point clouds, train/test camera views, and source images.
+- **Interactive dataset visualization**: explore COLMAP point clouds, train/test camera poses, and source images in Viser.
 
 
 ## Quick Installation
@@ -68,22 +68,13 @@ Visualize an input dataset, including its sparse 3D point cloud, camera poses an
 gaussian-splatting visualize-dataset /path/to/scene
 ```
 
-This opens the Rerun visualizer and saves a recording to the specified path (default: ./outputs/rerun/). See the config
-classes for default values (src/gaussian_splatting/config) and run the following command for available options:
+Open the localhost URL printed by the command in your browser. Orbit, pan, and zoom around the sparse point cloud, or click a camera frustum to jump to its pose. Blue frustums are training views and orange frustums are test views. The controls let you hide either split or the point cloud.
+
+The command also saves a standalone HTML snapshot in `outputs/viser/`. Open that file in a browser to explore the scene offline. Use `--no-save` for a live session only, or `--no-spawn` to export a snapshot and exit. Set `--test-fraction` to match training if you changed the default split.
 
 ```bash
 gaussian-splatting visualize-dataset --help
 ```
-
-Saved visualizations can be opened again with Rerun:
-
-```bash
-rerun /path/to/rerun/saved/run/XXXX.rrd
-```
-
-Training-phase recordings will be viewable in the same way once training
-visualization is implemented.
-
 
 ### Training
 

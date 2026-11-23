@@ -1,287 +1,152 @@
 from datetime import datetime
 from pathlib import Path
-from uuid import uuid4
 
 import numpy as np
-import rerun as rr
-import torch
+import viser
 from PIL import Image
+from viser.transforms import SO3
 
 from gaussian_splatting.config import VisualizerConfig
-from gaussian_splatting.data import ColmapDataset, read_image
-from gaussian_splatting.model import GaussianSplattingModel
+from gaussian_splatting.data import ColmapDataset
+from gaussian_splatting.data.camera import Camera
 
 
 class Visualizer:
-    def __init__(
-        self,
-        spawn: bool = True,
-        save: bool = True,
-        output_dir: str | Path = "outputs/rerun",
-        colmap_point_radius: float = 0.01,
-        max_colmap_points: int | None = 1_000_000,
-        visualize_camera_images: bool = True,
-        max_image_size: int = 256,
-        image_opacity: float = 0.75,
-        train_camera_color: tuple[int, int, int] = (80, 180, 255),
-        test_camera_color: tuple[int, int, int] = (255, 120, 80),
-        camera_image_plane_distance: float = 0.4,
-        camera_line_width: float = 0.003,
-    ) -> None:
-        self.spawn = spawn
-        self.visualize_camera_images = visualize_camera_images
-        self.max_image_size = max_image_size
-        self.image_opacity = image_opacity
-        self.train_camera_color = train_camera_color
-        self.test_camera_color = test_camera_color
-        self.camera_image_plane_distance = camera_image_plane_distance
-        self.camera_line_width = camera_line_width
+    """Display a COLMAP dataset in a local Viser scene."""
 
-        # Initiate Rerun and persist every visualization in a unique recording.
-        rr.init("3DGaussianSplatting", spawn=self.spawn)
-        self.recording_path: Path | None = None
-        sinks = []
-
-        if self.spawn:
-            sinks.append(rr.GrpcSink())
-
-        if save:
-            output_dir = Path(output_dir)
-            output_dir.mkdir(parents=True, exist_ok=True)
-            run_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-            self.recording_path = output_dir / f"run_{run_id}_{uuid4().hex[:8]}.rrd"
-            sinks.append(rr.FileSink(self.recording_path))
-
-        if sinks:
-            rr.set_sinks(*sinks)
-
-        # Configs related to visualization of COLMAP structure from motion (sfm)
-        self.colmap_point_radius = colmap_point_radius
-        self.max_colmap_points = max_colmap_points
-
-    def log_colmap_sparse_points(self, xyz: np.ndarray, rgb: np.ndarray) -> None:
-
-        if xyz.shape != rgb.shape:
-            raise ValueError(
-                "Sparse point positions and colors must have the same shape; "
-                f"received xyz shape {xyz.shape} and rgb shape {rgb.shape}"
-            )
-
-        if self.max_colmap_points is not None and len(xyz) > self.max_colmap_points:
-            idx = np.random.choice(
-                len(xyz),
-                self.max_colmap_points,
-                replace=False,
-            )
-            xyz_vis = xyz[idx]
-            rgb_vis = rgb[idx]
-        else:
-            xyz_vis = xyz
-            rgb_vis = rgb
-
-        rr.log(
-            "world/colmap_points",
-            rr.Points3D(
-                positions=xyz_vis,
-                colors=rgb_vis,
-                radii=self.colmap_point_radius,
-            ),
-            static=True,
-        )
-
-    def log_dataset(
-        self,
-        dataset: ColmapDataset,
-        include_sparse_points: bool = True,
-    ) -> None:
-        """Log a COLMAP dataset's sparse points, cameras, and source images.
+    def __init__(self, config: VisualizerConfig) -> None:
+        """Start a local server for a dataset visualization.
 
         Args:
-            dataset: Dataset providing reconstructed points and processed
-                PyTorch camera objects.
-            include_sparse_points: Whether to log the sparse COLMAP point
-                cloud. Disable this when visualizing Gaussians in its place.
+            config: Settings for scene display, serving, and export.
         """
-        if include_sparse_points and dataset.points3D:
-            xyz = np.stack([point["xyz"] for point in dataset.points3D.values()])
-            rgb = np.stack([point["rgb"] for point in dataset.points3D.values()])
-            self.log_colmap_sparse_points(xyz=xyz, rgb=rgb)
+        self.config = config
+        self.server = viser.ViserServer(host="127.0.0.1", port=config.port)
 
-        self._log_dataset_cameras(dataset)
+    @property
+    def url(self) -> str:
+        """Return the browser URL using the port Viser actually bound."""
+        return f"http://{self.server.get_host()}:{self.server.get_port()}"
 
-    @torch.no_grad()
-    def log_gaussian_model(
-        self,
-        model: GaussianSplattingModel,
-        step: int,
-        entity_path: str = "world/gaussians",
-    ) -> None:
-        """Log the current Gaussian ellipsoids on Rerun's training timeline.
-
-        Gaussian means, axis scales, rotations, degree-zero colors, and
-        opacities are detached and copied to CPU before logging. Model quaternions use
-        (w, x, y, z) order and are converted to Rerun's (x, y, z, w)
-        convention.
-
-        Note:
-            Rerun's support for visualizing Gaussian splats is evolving and
-            may change between SDK releases. This implementation targets the
-            Rerun version pinned by this project and may need revision when
-            that dependency is upgraded.
+    def show_dataset(self, dataset: ColmapDataset) -> int:
+        """Add the sparse point cloud and split-colored camera frustums.
 
         Args:
-            model: Gaussian model whose current state should be visualized.
-            step: Training iteration associated with this model state.
-            entity_path: Rerun entity path used for the ellipsoids.
+            dataset: Registered cameras, source images, and sparse points.
+
+        Returns:
+            Number of sparse points displayed after applying the point limit.
         """
-        if step < 0:
-            raise ValueError("Visualization step must be non-negative")
-
-        model.validate_parameter_shapes()
-        quaternions = model.quaternions.detach()
-        quaternion_norms = torch.linalg.vector_norm(
-            quaternions,
-            dim=-1,
-            keepdim=True,
-        )
-        identity = torch.zeros_like(quaternions)
-        identity[:, 0] = 1.0
-        quaternions = torch.where(
-            quaternion_norms > torch.finfo(quaternions.dtype).eps,
-            quaternions
-            / quaternion_norms.clamp_min(torch.finfo(quaternions.dtype).eps),
-            identity,
-        )
-        quaternions_xyzw = quaternions[:, [1, 2, 3, 0]].cpu().numpy()
-
-        rgb = (
-            model.evaluate_base_colors()
-            .detach()
-            .clamp(0.0, 1.0)
-            .mul(255)
-            .round()
-            .to(torch.uint8)
-        )
-        alpha = (
-            model.opacities.detach().clamp(0.0, 1.0).mul(255).round().to(torch.uint8)
-        )
-        rgba = torch.cat((rgb, alpha), dim=-1).cpu().numpy()
-
-        rr.set_time("training_step", sequence=step)
-        rr.log(
-            entity_path,
-            rr.Ellipsoids3D(
-                centers=model.means.detach().cpu().numpy(),
-                half_sizes=model.scales.detach().cpu().numpy(),
-                quaternions=quaternions_xyzw,
-                colors=rgba,
-                fill_mode=rr.components.FillMode.Solid,
-            ),
-        )
-
-    def _log_dataset_cameras(
-        self,
-        dataset: ColmapDataset,
-    ) -> None:
-        """Log the camera poses, intrinsics, and images in a dataset.
-
-        Args:
-            dataset: Dataset providing camera objects and source-image paths.
-
-        Raises:
-            KeyError: If an image references a missing camera or image path.
-            FileNotFoundError: If a source image path does not exist.
-        """
-        test_image_ids = set(dataset.test_image_ids)
-        for image_id in dataset.image_ids:
-            split = "test" if image_id in test_image_ids else "train"
-            camera_color = (
-                self.test_camera_color if split == "test" else self.train_camera_color
+        positions, colors = dataset.get_point_cloud()
+        xyz, rgb = positions.numpy(), colors.numpy()
+        limit = self.config.max_colmap_points
+        if limit is not None and len(xyz) > limit:
+            indices = np.random.default_rng(0).choice(len(xyz), limit, replace=False)
+            xyz, rgb = xyz[indices], rgb[indices]
+        if len(xyz):
+            points = self.server.scene.add_point_cloud(
+                "/colmap/points",
+                points=xyz,
+                colors=rgb,
+                point_size=2 * self.config.colmap_point_radius,
+                point_shape="circle",
             )
-            image = dataset.get_registered_image(image_id)
-            camera_view = dataset.get_camera(image_id)
-            focal_length = [camera_view.fx, camera_view.fy]
-            principal_point = [camera_view.cx, camera_view.cy]
-            resolution = [camera_view.width, camera_view.height]
-            image_data = None
+            self._add_visibility_toggle("Sparse points", points)
 
-            if self.visualize_camera_images:
-                try:
-                    image_path = dataset.image_paths[image["name"]]
-                except KeyError as error:
-                    raise KeyError(
-                        f"COLMAP image is absent from dataset paths: {image['name']}"
-                    ) from error
-                if not image_path.is_file():
-                    raise FileNotFoundError(
-                        f"COLMAP source image not found: {image_path}"
-                    )
+        if dataset.image_ids:
+            camera = dataset.get_camera(dataset.image_ids[0])
+            self._set_initial_camera(camera, xyz)
 
-                source_image = Image.fromarray(read_image(image_path))
-                source_image.thumbnail(
-                    (self.max_image_size, self.max_image_size),
-                    Image.Resampling.LANCZOS,
+        for split, image_ids, color in (
+            ("train", dataset.train_image_ids, self.config.train_camera_color),
+            ("test", dataset.test_image_ids, self.config.test_camera_color),
+        ):
+            if not image_ids:
+                continue
+            group = self.server.scene.add_frame(f"/colmap/{split}", show_axes=False)
+            self._add_visibility_toggle(f"{split.title()} cameras", group)
+            for image_id in image_ids:
+                camera = dataset.get_camera(image_id)
+                image = None
+                if self.config.visualize_camera_images:
+                    record = dataset.get_registered_image(image_id)
+                    image = self._thumbnail(dataset.image_paths[record["name"]])
+
+                frustum = self.server.scene.add_camera_frustum(
+                    f"/colmap/{split}/{image_id}",
+                    fov=float(camera.fov[1]),
+                    aspect=camera.width / camera.height,
+                    scale=self.config.camera_image_plane_distance,
+                    thickness=self.config.camera_line_width,
+                    color=color,
+                    wxyz=SO3.from_matrix(camera.rotation.mT.numpy()).wxyz,
+                    position=camera.camera_center.numpy(),
+                    image=image,
+                    jpeg_quality=85,
                 )
-                image_data = np.asarray(source_image).copy()
+                frustum.on_click(self._jump_to_camera)
+        return len(xyz)
 
-                scale_x = source_image.width / camera_view.width
-                scale_y = source_image.height / camera_view.height
-                focal_length = [
-                    focal_length[0] * scale_x,
-                    focal_length[1] * scale_y,
-                ]
-                principal_point = [
-                    principal_point[0] * scale_x,
-                    principal_point[1] * scale_y,
-                ]
-                resolution = [source_image.width, source_image.height]
+    def _set_initial_camera(self, camera: Camera, points: np.ndarray) -> None:
+        """Start in a registered camera with an orbit target in front of it."""
+        position = camera.camera_center.numpy()
+        rotation = camera.rotation.numpy()
+        distance = (
+            np.linalg.norm(np.median(points, axis=0) - position) if len(points) else 1.0
+        )
+        self.server.scene.set_up_direction(-rotation[1])
+        initial = self.server.initial_camera
+        initial.position = position
+        initial.look_at = position + max(float(distance), 0.01) * rotation[2]
+        initial.fov = float(camera.fov[1])
 
-            entity_path = f"world/cameras/{split}/{image_id}"
-            rr.log(
-                entity_path,
-                rr.Transform3D(
-                    translation=camera_view.translation,
-                    mat3x3=camera_view.rotation,
-                    relation=rr.TransformRelation.ChildFromParent,
-                ),
-                static=True,
-            )
-            rr.log(
-                entity_path,
-                rr.Pinhole(
-                    resolution=resolution,
-                    focal_length=focal_length,
-                    principal_point=principal_point,
-                    camera_xyz=rr.ViewCoordinates.RDF,
-                    color=camera_color,
-                    image_plane_distance=self.camera_image_plane_distance,
-                    line_width=self.camera_line_width,
-                ),
-                static=True,
-            )
+    def _thumbnail(self, path: Path) -> np.ndarray:
+        """Read a bounded-size source image with the configured opacity."""
+        max_size = self.config.max_image_size
+        with Image.open(path) as source:
+            source.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+            image = source.convert("RGB")
+        if self.config.image_opacity < 1.0:
+            image.putalpha(round(255 * self.config.image_opacity))
+        return np.asarray(image)
 
-            if image_data is not None:
-                rr.log(
-                    f"{entity_path}/image",
-                    rr.Image(image_data, opacity=self.image_opacity).compress(
-                        jpeg_quality=85
-                    ),
-                    static=True,
-                )
+    def _add_visibility_toggle(self, label: str, node: viser.SceneNodeHandle) -> None:
+        """Add a checkbox that controls a scene node and its descendants."""
+        checkbox = self.server.gui.add_checkbox(label, initial_value=True)
+
+        @checkbox.on_update
+        def update_visibility(event: viser.GuiEvent[viser.GuiCheckboxHandle]) -> None:
+            node.visible = event.target.value
+
+    @staticmethod
+    def _jump_to_camera(
+        event: viser.SceneNodePointerEvent[viser.CameraFrustumHandle],
+    ) -> None:
+        """Move the clicking client's view to the selected camera pose."""
+        with event.client.atomic():
+            camera = event.client.camera
+            camera.position = event.target.position
+            camera.wxyz = event.target.wxyz
+            camera.fov = event.target.fov
+
+    def save_html(self) -> Path:
+        """Write a standalone scene snapshot and return the file path."""
+        output_dir = Path(self.config.output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        destination = output_dir / f"dataset_{timestamp}.html"
+        destination.write_text(self.server.scene.as_html(), encoding="utf-8")
+        return destination
+
+    def wait(self) -> None:
+        """Keep serving the live scene until interrupted."""
+        self.server.sleep_forever()
+
+    def close(self) -> None:
+        """Stop the local server and release its resources."""
+        self.server.stop()
 
 
 def create_visualizer(config: VisualizerConfig) -> Visualizer:
-    return Visualizer(
-        spawn=config.spawn,
-        save=config.save,
-        output_dir=config.output_dir,
-        colmap_point_radius=config.colmap_point_radius,
-        max_colmap_points=config.max_colmap_points,
-        visualize_camera_images=config.visualize_camera_images,
-        max_image_size=config.max_image_size,
-        image_opacity=config.image_opacity,
-        train_camera_color=config.train_camera_color,
-        test_camera_color=config.test_camera_color,
-        camera_image_plane_distance=config.camera_image_plane_distance,
-        camera_line_width=config.camera_line_width,
-    )
+    """Create a local Viser visualizer using the supplied settings."""
+    return Visualizer(config)

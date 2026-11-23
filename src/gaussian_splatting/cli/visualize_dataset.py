@@ -1,4 +1,5 @@
 import argparse
+import sys
 from pathlib import Path
 
 from gaussian_splatting.cli.arguments import (
@@ -33,22 +34,34 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
         help="COLMAP sparse-model directory, relative to the dataset root.",
     )
     parser.add_argument(
+        "--test-fraction",
+        type=unit_float,
+        default=dataset_defaults.test_fraction,
+        help="Fraction of views to hold out, in [0, 1).",
+    )
+    parser.add_argument(
+        "--port",
+        type=positive_int,
+        default=visualizer_defaults.port,
+        help="Preferred localhost port for the Viser viewer.",
+    )
+    parser.add_argument(
         "--output-dir",
         type=Path,
         default=visualizer_defaults.output_dir,
-        help="Directory for saved Rerun .rrd recordings.",
+        help="Directory for saved standalone HTML scenes.",
     )
     parser.add_argument(
         "--spawn",
         action=argparse.BooleanOptionalAction,
         default=visualizer_defaults.spawn,
-        help="Open the live Rerun viewer.",
+        help="Keep the live Viser viewer running.",
     )
     parser.add_argument(
         "--save",
         action=argparse.BooleanOptionalAction,
         default=visualizer_defaults.save,
-        help="Save a Rerun .rrd recording.",
+        help="Save a standalone HTML scene.",
     )
     parser.add_argument(
         "--camera-images",
@@ -85,12 +98,16 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    """Load and visualize a COLMAP dataset."""
+    """Load a COLMAP scene and serve or export its visualization."""
+    if not (args.spawn or args.save):
+        print("Enable --spawn or --save to visualize the dataset.", file=sys.stderr)
+        return 2
     dataset = create_colmap_dataset(
         DatasetConfig(
             root_dir=args.dataset_root,
             images_dir=args.images_dir,
             colmap_sparse_dir=args.colmap_sparse_dir,
+            test_fraction=args.test_fraction,
         )
     )
     visualizer = create_visualizer(
@@ -98,6 +115,7 @@ def run(args: argparse.Namespace) -> int:
             spawn=args.spawn,
             save=args.save,
             output_dir=args.output_dir,
+            port=args.port,
             colmap_point_radius=args.point_radius,
             max_colmap_points=args.max_colmap_points,
             visualize_camera_images=args.camera_images,
@@ -105,11 +123,20 @@ def run(args: argparse.Namespace) -> int:
             image_opacity=args.image_opacity,
         )
     )
-    visualizer.log_dataset(dataset)
-
-    print(
-        f"Visualized {len(dataset.points3D)} points and {len(dataset.images)} cameras."
-    )
-    if visualizer.recording_path is not None:
-        print(f"Recording: {visualizer.recording_path}")
+    try:
+        point_count = visualizer.show_dataset(dataset)
+        print(
+            f"Showing {point_count} sparse points and "
+            f"{len(dataset.train_image_ids)} train / "
+            f"{len(dataset.test_image_ids)} test cameras."
+        )
+        if args.save:
+            print(f"Saved dataset visualization to {visualizer.save_html()}")
+        if args.spawn:
+            print(f"Open {visualizer.url} in your browser. Press Ctrl+C to stop.")
+            visualizer.wait()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        visualizer.close()
     return 0
