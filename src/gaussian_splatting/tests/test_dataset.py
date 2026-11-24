@@ -29,9 +29,26 @@ def test_split_is_reproducible_disjoint_and_complete() -> None:
     train_ids, test_ids = first
 
     assert first == second
-    assert len(test_ids) == 2
+    assert test_ids == (1, 6)
     assert set(train_ids).isdisjoint(test_ids)
     assert set(train_ids) | set(test_ids) == set(dataset.image_ids)
+
+
+def test_graphdeco_split_holds_out_every_eighth_filename() -> None:
+    dataset = make_dataset_with_ids(*range(1, 19))
+    dataset.images = {
+        image_id: {"name": f"{19 - image_id:02d}.jpg"}
+        for image_id in dataset.image_ids
+    }  # type: ignore[assignment]
+
+    train_ids, test_ids = dataset._split_image_ids(
+        test_fraction=0.0,
+        split_seed=7,
+        split_strategy="graphdeco",
+    )
+
+    assert test_ids == (18, 10, 2)
+    assert train_ids == (17, 16, 15, 14, 13, 12, 11, 9, 8, 7, 6, 5, 4, 3, 1)
 
 
 def test_zero_test_fraction_assigns_every_view_to_training() -> None:

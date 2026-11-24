@@ -84,6 +84,11 @@ To train the 3D Gaussian Splatting model, execute a training command similar to 
 gaussian-splatting train /path/to/scene --output-path outputs/training/model.pt
 ```
 
+Training defaults to a seeded random split with 10% of views held out. Use
+`--split-strategy graphdeco` to hold out every eighth registered image in
+filename order, starting with the first image. `--test-fraction` applies to
+the random strategy.
+
 After training, the 3D Gaussian Splatting model is saved to the specified output path. The saved model contains the learned 3D Gaussian positions, scales, rotations, opacities, and spherical harmonic color coefficients.
 
 Checkpoints are saved every 1,000 steps and on graceful shutdown.
@@ -119,7 +124,9 @@ gaussian-splatting inference outputs/training/model.pt /path/to/scene \
   --split test --output-dir outputs/inference
 ```
 
-Use `--split train` or `--split all` to select other views. Each PNG is named
+Pass the same `--split-strategy` used during training to render the same
+partition. For the random strategy, also match `--test-fraction`. Use
+`--split train` or `--split all` to select other views. Each PNG is named
 by its COLMAP image ID.
 
 For all rendering options, and other configuration overrides, see:

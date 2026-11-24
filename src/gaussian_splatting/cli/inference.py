@@ -28,10 +28,16 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--images-dir", default=defaults.images_dir)
     parser.add_argument("--colmap-sparse-dir", default=defaults.colmap_sparse_dir)
     parser.add_argument(
+        "--split-strategy",
+        choices=("random", "graphdeco"),
+        default=defaults.split_strategy,
+        help="Hold out a seeded random subset or every eighth image by filename.",
+    )
+    parser.add_argument(
         "--test-fraction",
         type=unit_float,
         default=defaults.test_fraction,
-        help="Held-out fraction used during training.",
+        help="Fraction of views to hold out with the random strategy, in [0, 1).",
     )
     viewer = parser.add_argument_group("interactive viewer (default)")
     viewer.add_argument(
@@ -84,6 +90,7 @@ def run(args: argparse.Namespace) -> int:
                 images_dir=args.images_dir,
                 colmap_sparse_dir=args.colmap_sparse_dir,
                 test_fraction=args.test_fraction,
+                split_strategy=args.split_strategy,
             )
         )
 

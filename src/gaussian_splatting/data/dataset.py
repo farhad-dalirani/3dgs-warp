@@ -3,7 +3,7 @@ from typing import Iterator, Literal
 
 import torch
 
-from gaussian_splatting.config import DatasetConfig
+from gaussian_splatting.config.dataset import DatasetConfig, SplitStrategy
 from gaussian_splatting.data.camera import Camera
 from gaussian_splatting.data.colmap import (
     ColmapCameraRecord,
@@ -43,6 +43,7 @@ class ColmapDataset:
         points3D_path: str | Path,
         test_fraction: float = 0.1,
         split_seed: int = 0,
+        split_strategy: SplitStrategy = "random",
     ) -> None:
         if not 0.0 <= test_fraction < 1.0:
             raise ValueError(
@@ -59,6 +60,7 @@ class ColmapDataset:
         self.train_image_ids, self.test_image_ids = self._split_image_ids(
             test_fraction=test_fraction,
             split_seed=split_seed,
+            split_strategy=split_strategy,
         )
 
         missing_images = sorted(
@@ -83,10 +85,24 @@ class ColmapDataset:
         self,
         test_fraction: float,
         split_seed: int,
+        split_strategy: SplitStrategy = "random",
     ) -> tuple[tuple[int, ...], tuple[int, ...]]:
         """Create reproducible train and test partitions of the image IDs."""
         image_count = len(self.image_ids)
-        if image_count < 2 or test_fraction == 0.0:
+        if split_strategy not in ("random", "graphdeco"):
+            raise ValueError(f"Unknown split strategy: {split_strategy}")
+        if image_count < 2:
+            return self.image_ids, ()
+        if split_strategy == "graphdeco":
+            ordered_ids = sorted(
+                self.image_ids, key=lambda image_id: self.images[image_id]["name"]
+            )
+            train_ids = tuple(
+                image_id for index, image_id in enumerate(ordered_ids) if index % 8
+            )
+            return train_ids, tuple(ordered_ids[::8])
+
+        if test_fraction == 0.0:
             return self.image_ids, ()
 
         test_count = min(max(round(image_count * test_fraction), 1), image_count - 1)
@@ -302,4 +318,5 @@ def create_colmap_dataset(config: DatasetConfig) -> ColmapDataset:
         points3D_path=config.points3D_path,
         test_fraction=config.test_fraction,
         split_seed=config.split_seed,
+        split_strategy=config.split_strategy,
     )
