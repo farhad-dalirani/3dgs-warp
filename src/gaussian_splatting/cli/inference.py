@@ -44,7 +44,7 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
         "--max-view-size",
         type=positive_int,
         default=960,
-        help="Maximum width or height of the full-quality browser image.",
+        help="Longest edge of the live render in pixels, displayed at native size.",
     )
     batch = parser.add_argument_group("batch rendering")
     batch.add_argument(

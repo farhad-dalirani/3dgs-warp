@@ -107,8 +107,10 @@ Open a trained model in the interactive Viser viewer:
 gaussian-splatting inference outputs/training/model.pt /path/to/scene
 ```
 
-Open the localhost URL printed by the command. The renderer shows a smaller preview as you move and a sharper frame
-when you pause. Use `--max-view-size` to cap the full-quality image dimensions.
+Open the localhost URL printed by the command. The viewer centers a lossless PNG at its native size
+with pixelated scaling. Use `--max-view-size 1237` to render with a 1237-pixel long edge. The other
+dimension follows the starting scene camera's aspect ratio. Frames larger than the window are clipped. Use batch
+inference below to save rendered images.
 
 Render the held-out COLMAP cameras to PNG with the same model.
 

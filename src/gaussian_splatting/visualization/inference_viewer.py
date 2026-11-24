@@ -2,12 +2,15 @@
 
 import asyncio
 import logging
+from base64 import b64encode
+from io import BytesIO
 from math import tan
 from threading import Lock
 
 import numpy as np
 import torch
 import viser
+from PIL import Image
 
 from gaussian_splatting.data.camera import Camera
 from gaussian_splatting.inference import render_rgb
@@ -16,18 +19,21 @@ from gaussian_splatting.renderer.renderer import Renderer
 from gaussian_splatting.utils.geometry import quaternion_to_rotation_matrix
 
 
-def camera_from_view(handle: viser.CameraHandle, max_size: int) -> Camera:
+def camera_from_view(
+    handle: viser.CameraHandle, max_size: int, image_size: tuple[int, int]
+) -> Camera:
     """Convert the browser's OpenCV camera pose and vertical FOV for rendering.
 
     Args:
         handle: Client camera with a camera-to-world orientation and center.
-        max_size: Maximum width or height of the render in pixels.
+        max_size: Length of the render's longest edge in pixels.
+        image_size: Source camera width and height, defining the aspect ratio.
 
     Returns:
-        Pinhole camera in the browser viewport's aspect ratio.
+        Pinhole camera with the source camera's aspect ratio.
     """
-    width, height = max(1, handle.image_width), max(1, handle.image_height)
-    scale = min(1.0, max_size / max(width, height))
+    width, height = image_size
+    scale = max_size / max(width, height)
     width, height = max(1, round(width * scale)), max(1, round(height * scale))
     focal_length = height / (2.0 * tan(handle.fov / 2.0))
     rotation = quaternion_to_rotation_matrix(
@@ -46,6 +52,31 @@ def camera_from_view(handle: viser.CameraHandle, max_size: int) -> Camera:
     )
 
 
+def _frame_image(pixels: np.ndarray) -> str:
+    """Encode a lossless image displayed at its natural size."""
+    height, width = pixels.shape[:2]
+    with BytesIO() as buffer:
+        Image.fromarray(pixels).save(buffer, format="PNG", compress_level=1)
+        encoded = b64encode(buffer.getbuffer()).decode("ascii")
+    return (
+        f'<img src="data:image/png;base64,{encoded}" alt="Gaussian splatting render" '
+        f'width="{width}" height="{height}" '
+        f'style="grid-area:1/1;width:{width}px;height:{height}px;'
+        'max-width:none;max-height:none;image-rendering:pixelated;user-select:none" '
+        'decoding="sync" draggable="false">'
+    )
+
+
+def _frame_html(current: str, previous: str) -> str:
+    """Keep the cached previous PNG underneath the incoming PNG."""
+    return (
+        '<div style="position:fixed;inset:0;display:grid;place-items:unsafe center;'
+        'overflow:hidden;pointer-events:none;background:#181818">'
+        f"{previous}{current}"
+        "</div>"
+    )
+
+
 def serve_inference(
     model: GaussianSplattingModel,
     renderer: Renderer,
@@ -60,10 +91,11 @@ def serve_inference(
         renderer: Renderer used to generate RGB frames.
         initial_camera: Pose and vertical FOV of the starting view.
         port: Preferred HTTP port for the local viewer.
-        max_size: Maximum image dimension of a settled frame.
+        max_size: Length of the render's longest edge in pixels.
     """
     position = initial_camera.camera_center.cpu().numpy()
     rotation = initial_camera.rotation.cpu().numpy()
+    image_size = (initial_camera.width, initial_camera.height)
     distance = 1.0
     if model.num_gaussians:
         means = model.means_w.detach()[:: max(1, model.num_gaussians // 1024)]
@@ -76,10 +108,11 @@ def serve_inference(
     workers: dict[int, asyncio.Task[None]] = {}
     logger = logging.getLogger(__name__)
 
-    def render_frame(camera: Camera) -> np.ndarray:
-        """Render an RGB byte image while holding the shared renderer lock."""
+    def render_frame(camera: Camera) -> str:
+        """Render and encode a frame off the event loop."""
         with render_lock:
-            return render_rgb(model, renderer, camera)
+            pixels = render_rgb(model, renderer, camera)
+        return _frame_image(pixels)
 
     @server.on_client_disconnect
     async def disconnect(client: viser.ClientHandle) -> None:
@@ -90,26 +123,22 @@ def serve_inference(
     @server.on_client_connect
     async def connect(client: viser.ClientHandle) -> None:
         changed = asyncio.Event()
+        frame = client.gui.add_html(_frame_html("", ""))
 
         @client.camera.on_update
         async def camera_changed(_camera: viser.CameraHandle) -> None:
             changed.set()
 
-        async def send_frame(size: int) -> None:
-            camera = camera_from_view(client.camera, size)
-            pixels = await asyncio.to_thread(render_frame, camera)
-            client.scene.set_background_image(pixels, format="jpeg")
-
         async def render_updates() -> None:
+            previous = ""
             while True:
                 await changed.wait()
                 changed.clear()
                 try:
-                    await send_frame(max(1, max_size // 2))
-                    try:
-                        await asyncio.wait_for(changed.wait(), timeout=0.2)
-                    except asyncio.TimeoutError:
-                        await send_frame(max_size)
+                    camera = camera_from_view(client.camera, max_size, image_size)
+                    current = await asyncio.to_thread(render_frame, camera)
+                    frame.content = _frame_html(current, previous)
+                    previous = current
                 except Exception:
                     logger.exception("Could not render client %s", client.client_id)
 
