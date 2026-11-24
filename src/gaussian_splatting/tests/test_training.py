@@ -230,7 +230,10 @@ def test_inference_renders_held_out_colmap_view(colmap_scene: Path) -> None:
         assert image.getbbox() is not None
 
 
-def test_density_control_remaps_adam_rows_and_resets_opacity() -> None:
+@pytest.mark.parametrize("screen_space_pruning", [True, False])
+def test_density_control_remaps_adam_rows_and_resets_opacity(
+    screen_space_pruning: bool,
+) -> None:
     """Exercise cloning, splitting, opacity and size pruning, and Adam state."""
     means = torch.arange(18, dtype=torch.float32).reshape(6, 3)
     scales = torch.tensor([0.005, 0.08, 0.005, 0.005, 0.15, 0.005])
@@ -245,7 +248,7 @@ def test_density_control_remaps_adam_rows_and_resets_opacity() -> None:
             "sh_rest": torch.zeros((6, 0, 3)),
         }
     )
-    config = OptimizationConfig()
+    config = OptimizationConfig(screen_space_pruning=screen_space_pruning)
     optimizer = create_optimizer(model, config, scene_extent=1.0)
     sum(parameter.sum() for parameter in model.parameters()).backward()
     optimizer.step()
@@ -268,19 +271,26 @@ def test_density_control_remaps_adam_rows_and_resets_opacity() -> None:
         generator=torch.Generator().manual_seed(0),
     )
 
-    assert model.num_gaussians == 5
+    retained_ids = [0, 5] if screen_space_pruning else [0, 3, 5]
+    retained_count = len(retained_ids)
+    split_start = retained_count + 1
+    assert model.num_gaussians == split_start + 2
     assert all(parameter not in optimizer.state for parameter in old_parameters)
-    torch.testing.assert_close(model.means[:3], saved_means[[0, 5, 0]])
-    assert not torch.allclose(model.means[3:], saved_means[1].expand(2, -1))
+    torch.testing.assert_close(
+        model.means[:split_start], saved_means[retained_ids + [0]]
+    )
+    assert not torch.allclose(model.means[split_start:], saved_means[1].expand(2, -1))
     expected_split_scales = scales[1] * torch.exp(torch.tensor(-config.scaling_lr))
     torch.testing.assert_close(
-        model.scales[3:], expected_split_scales.expand(2, 3) / 1.6
+        model.scales[split_start:], expected_split_scales.expand(2, 3) / 1.6
     )
     state = optimizer.state[model.means]
     torch.testing.assert_close(state["step"], saved_step)
-    torch.testing.assert_close(state["exp_avg"][:2], saved_moments[[0, 5]])
-    assert torch.count_nonzero(state["exp_avg"][2:]) == 0
-    assert torch.count_nonzero(state["exp_avg_sq"][2:]) == 0
+    torch.testing.assert_close(
+        state["exp_avg"][:retained_count], saved_moments[retained_ids]
+    )
+    assert torch.count_nonzero(state["exp_avg"][retained_count:]) == 0
+    assert torch.count_nonzero(state["exp_avg_sq"][retained_count:]) == 0
     for group in optimizer.param_groups:
         assert group["params"][0] is getattr(model, group["name"])
 

@@ -85,7 +85,7 @@ def densify_and_prune(
         model.opacity_logits,
         model.log_scales,
         scene_extent,
-        stats.max_radii_px,
+        stats.max_radii_px if config.screen_space_pruning else None,
         prune_large=prune_large,
     )
     clone_ids = (selected & small & retained).nonzero(as_tuple=True)[0]

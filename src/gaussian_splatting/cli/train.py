@@ -183,6 +183,15 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
         default=optimization_defaults.opacity_reset_interval,
         help="Steps between opacity resets.",
     )
+    density.add_argument(
+        "--screen-space-pruning",
+        action=argparse.BooleanOptionalAction,
+        default=optimization_defaults.screen_space_pruning,
+        help=(
+            "Prune Gaussians with an observed radius over 20 pixels "
+            "after the first opacity reset."
+        ),
+    )
     parser.set_defaults(handler=run)
 
 
@@ -211,6 +220,7 @@ def run(args: argparse.Namespace) -> int:
         densify_grad_threshold=args.densify_grad_threshold,
         percent_dense=args.percent_dense,
         opacity_reset_interval=args.opacity_reset_interval,
+        screen_space_pruning=args.screen_space_pruning,
     )
     dataset = create_colmap_dataset(
         DatasetConfig(

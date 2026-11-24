@@ -23,6 +23,7 @@ class OptimizationConfig:
     densify_grad_threshold: float = 0.0002
     percent_dense: float = 0.01
     opacity_reset_interval: int = 3_000
+    screen_space_pruning: bool = True
 
     def __post_init__(self) -> None:
         """Validate the optimizer and density schedules."""
