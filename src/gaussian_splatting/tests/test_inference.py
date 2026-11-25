@@ -1,11 +1,13 @@
-from base64 import b64decode
 from io import BytesIO
 from unittest.mock import Mock
+from urllib.request import urlopen
 
 import numpy as np
 import torch
 from PIL import Image
 
+from gaussian_splatting.visualization.frame_png import FramePngEncoder
+from gaussian_splatting.visualization.frame_server import FrameServer
 from gaussian_splatting.visualization.inference_viewer import (
     _frame_html,
     _frame_image,
@@ -52,18 +54,26 @@ def test_viewer_renders_requested_size_even_if_window_is_smaller() -> None:
 
 def test_viewer_frame_preserves_pixels_and_intrinsic_dimensions() -> None:
     pixels = np.arange(18, dtype=np.uint8).reshape(2, 3, 3)
-    html = _frame_image(pixels)
-    encoded = html.split("data:image/png;base64,", 1)[1].split('"', 1)[0]
-    with Image.open(BytesIO(b64decode(encoded))) as image:
-        np.testing.assert_array_equal(np.asarray(image), pixels)
+    encoder = FramePngEncoder()
+    server = FrameServer()
+    try:
+        url = server.publish(1, encoder.encode(pixels))
+        with urlopen(url, timeout=2) as response:
+            assert response.headers.get_content_type() == "image/png"
+            assert "immutable" in response.headers["Cache-Control"]
+            with Image.open(BytesIO(response.read())) as image:
+                np.testing.assert_array_equal(np.asarray(image), pixels)
+    finally:
+        server.stop()
 
+    html = _frame_image(url, width=3, height=2)
     assert 'width="3" height="2"' in html
     assert "image-rendering:pixelated" in html
 
 
 def test_viewer_draws_previous_frame_beneath_current_frame() -> None:
-    previous = _frame_image(np.zeros((2, 3, 3), dtype=np.uint8))
-    current = _frame_image(np.full((2, 3, 3), 255, dtype=np.uint8))
+    previous = _frame_image("/previous.png", 3, 2)
+    current = _frame_image("/current.png", 3, 2)
     html = _frame_html(current, previous)
     assert html.index(previous) < html.index(current)
     assert "background:#181818" in html

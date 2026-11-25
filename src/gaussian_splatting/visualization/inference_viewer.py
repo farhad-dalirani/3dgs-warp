@@ -2,21 +2,19 @@
 
 import asyncio
 import logging
-from base64 import b64encode
-from io import BytesIO
 from math import tan
 from threading import Lock
 
-import numpy as np
 import torch
 import viser
-from PIL import Image
 
 from gaussian_splatting.data.camera import Camera
 from gaussian_splatting.inference import render_rgb
 from gaussian_splatting.model import GaussianSplattingModel
 from gaussian_splatting.renderer.renderer import Renderer
 from gaussian_splatting.utils.geometry import quaternion_to_rotation_matrix
+from gaussian_splatting.visualization.frame_png import FramePngEncoder
+from gaussian_splatting.visualization.frame_server import FrameServer
 
 
 def camera_from_view(
@@ -52,14 +50,10 @@ def camera_from_view(
     )
 
 
-def _frame_image(pixels: np.ndarray) -> str:
-    """Encode a lossless image displayed at its natural size."""
-    height, width = pixels.shape[:2]
-    with BytesIO() as buffer:
-        Image.fromarray(pixels).save(buffer, format="PNG", compress_level=1)
-        encoded = b64encode(buffer.getbuffer()).decode("ascii")
+def _frame_image(url: str, width: int, height: int) -> str:
+    """Display a frame at its natural size."""
     return (
-        f'<img src="data:image/png;base64,{encoded}" alt="Gaussian splatting render" '
+        f'<img src="{url}" alt="Gaussian splatting render" '
         f'width="{width}" height="{height}" '
         f'style="grid-area:1/1;width:{width}px;height:{height}px;'
         'max-width:none;max-height:none;image-rendering:pixelated;user-select:none" '
@@ -104,21 +98,24 @@ def serve_inference(
         distance = max(0.01, offset.norm().item())
 
     server = viser.ViserServer(host="127.0.0.1", port=port, label="Gaussian Splatting")
+    frame_server = FrameServer()
+    encoder = FramePngEncoder()
     render_lock = Lock()
     workers: dict[int, asyncio.Task[None]] = {}
     logger = logging.getLogger(__name__)
 
-    def render_frame(camera: Camera) -> str:
+    def render_frame(camera: Camera) -> bytes:
         """Render and encode a frame off the event loop."""
         with render_lock:
             pixels = render_rgb(model, renderer, camera)
-        return _frame_image(pixels)
+        return encoder.encode(pixels)
 
     @server.on_client_disconnect
     async def disconnect(client: viser.ClientHandle) -> None:
         worker = workers.pop(client.client_id, None)
         if worker is not None:
             worker.cancel()
+        frame_server.disconnect(client.client_id)
 
     @server.on_client_connect
     async def connect(client: viser.ClientHandle) -> None:
@@ -136,7 +133,9 @@ def serve_inference(
                 changed.clear()
                 try:
                     camera = camera_from_view(client.camera, max_size, image_size)
-                    current = await asyncio.to_thread(render_frame, camera)
+                    png = await asyncio.to_thread(render_frame, camera)
+                    url = frame_server.publish(client.client_id, png)
+                    current = _frame_image(url, camera.width, camera.height)
                     frame.content = _frame_html(current, previous)
                     previous = current
                 except Exception:
@@ -159,3 +158,4 @@ def serve_inference(
         pass
     finally:
         server.stop()
+        frame_server.stop()
