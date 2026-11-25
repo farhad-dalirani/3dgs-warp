@@ -130,6 +130,8 @@ For all rendering options, and other configuration overrides, see:
 gaussian-splatting inference --help
 ```
 
+See the [examples folder](examples/) for interactive and batch inference commands.
+
 ## Results
 
 ## License
