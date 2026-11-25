@@ -8,8 +8,8 @@ gaussian-splatting train \
   --no-screen-space-pruning \
   --device cuda \
   --iterations 30000 \
-  --output-path outputs/bicycle/images4-graphdeco-no-screen-pruning/model.pt
+  --output-path outputs/bicycle/training/model.pt
 
 
 # Interactive Inferece
-gaussian-splatting inference outputs/bicycle/images4-graphdeco-no-screen-pruning/model.pt  /home/faipc/datasets/MipNeRF-360-dataset/360_v2/bicycle 
+gaussian-splatting inference outputs/bicycle/training/model.pt  /home/faipc/datasets/MipNeRF-360-dataset/360_v2/bicycle
