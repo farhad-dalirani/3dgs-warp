@@ -147,6 +147,22 @@ Released under the MIT License. For used datasets, please check their respective
 
 ---
 
+## Citation
+
+If you use this software in your work and would like to cite it, please use the following BibTeX entry.
+
+```bibtex
+@misc{dalirani2026_3dgs_warp,
+  author       = {Dalirani, Farhad},
+  title        = {{3D Gaussian Splatting from Scratch with NVIDIA Warp}},
+  year         = {2026},
+  howpublished = {GitHub repository},
+  url          = {https://github.com/farhad-dalirani/3dgs-from-scratch-with-warp}
+}
+```
+
+---
+
 ## References
 ```
 - Kerbl, B., Kopanas, G., Leimkühler, T. and Drettakis, G., 2023. 3d gaussian splatting for real-time radiance field rendering. ACM Trans. Graph., 42(4), pp.139-1.
