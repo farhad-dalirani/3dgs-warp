@@ -1,16 +1,16 @@
-# 3D Gaussian Splatting From Scratch
+# 3D Gaussian Splatting from Scratch with NVIDIA Warp
 
 ## Introduction
 
 This repository provides a complete, from-scratch implementation of **3D Gaussian Splatting for Real-Time Radiance Field Rendering** [1].
 
-The goal is to provide a clean, accessible, and extensible codebase for understanding, experimenting with, and building on 3D Gaussian Splatting.
+The goal of **3DGS Warp** is to provide a clean, accessible, and extensible codebase for understanding, experimenting with, and building on 3D Gaussian Splatting.
 
 - **Built entirely from scratch**: all major components are implemented without relying on an existing 3DGS codebase.
 - **Fully configurable**: training, rendering, optimization, and model parameters can be easily customized.
 - **Easy to modify and extend**: the codebase is structured with experimentation and research in mind.
 - **Thoroughly documented**: implementations are accompanied by documentation to make the underlying ideas and algorithms easier to follow.
-- **Interactive dataset visualization**: explore COLMAP point clouds, train/test camera poses, and source images in Viser.
+- **Interactive visualization and inference** in Viser for exploring sparse point clouds, training and test camera poses, and source images, and viewing trained models from new viewpoints.
 
 ---
 
@@ -19,8 +19,8 @@ The goal is to provide a clean, accessible, and extensible codebase for understa
 0. Clone the repository and enter its directory
 
 ```bash
-git clone https://github.com/farhad-dalirani/3D-Gaussian-Splatting-From-Scratch.git
-cd 3D-Gaussian-Splatting-From-Scratch
+git clone https://github.com/farhad-dalirani/3dgs-from-scratch-with-warp.git
+cd 3dgs-from-scratch-with-warp
 ```
 
 1. Create a virtual environment
