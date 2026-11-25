@@ -18,7 +18,7 @@ from gaussian_splatting.renderer.projections import (
 )
 from gaussian_splatting.renderer.rasterizer import RasterizerFunction
 from gaussian_splatting.renderer.sorting import (
-    sort_gaussians_by_tile_and_depth,
+    sort_overlaps_by_tile_and_depth,
     tile_ranges_from_sorted_ids,
 )
 from gaussian_splatting.renderer.tiling import (
@@ -198,21 +198,13 @@ class Renderer:
             tile_size=self.tile_size,
         )
 
-        # Off-screen splats have zero overlaps and never enter the pair array.
-        # Keep projected rows aligned and build pairs directly from device data.
         tile_count_x, tile_count_y = camera.tile_grid_size(self.tile_size)
         tile_x, tile_y = covered_tiles.coordinates.unbind(dim=1)
         tile_ids = tile_y * tile_count_x + tile_x
-        _tile_gaussian_pairs = torch.stack(
-            (tile_ids, global_gaussian_indices[covered_tiles.splat_indices]), dim=1
-        )
 
-        # Group pairs by tile and order each tile's Gaussians front to back.
-        _sort_order = sort_gaussians_by_tile_and_depth(
-            tile_gaussian_pairs=_tile_gaussian_pairs,
-            gaussian_indices=global_gaussian_indices,
-            depths_c=visible_depths_c,
-            validate_values=validate_values,
+        # Tile coverage already identifies each overlap by its projected row.
+        _sort_order = sort_overlaps_by_tile_and_depth(
+            tile_ids, covered_tiles.splat_indices, visible_depths_c
         )
         _sorted_tile_ids = tile_ids[_sort_order]
 

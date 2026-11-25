@@ -133,7 +133,22 @@ def sort_gaussians_by_tile_and_depth(
     ):
         raise ValueError("A pair references a Gaussian absent from gaussian_indices")
 
-    pair_depths = depths_c[sorted_positions[bounded_positions]]
+    return sort_overlaps_by_tile_and_depth(
+        tile_ids, sorted_positions[bounded_positions], depths_c
+    )
+
+
+def sort_overlaps_by_tile_and_depth(
+    tile_ids: torch.Tensor,
+    projected_rows: torch.Tensor,
+    depths_c: torch.Tensor,
+) -> torch.Tensor:
+    """Order trusted overlaps by tile and depth using their projected rows.
+
+    Tile IDs are nonnegative int64 values below 2**31, projected rows index
+    depths_c, and depths are positive finite float32 values.
+    """
+    pair_depths = depths_c[projected_rows]
     depth_bits = pair_depths.contiguous().view(torch.int32).to(torch.int64)
     tile_depth_keys = (tile_ids << 32) | (depth_bits & 0xFFFFFFFF)
     return torch.argsort(tile_depth_keys)
