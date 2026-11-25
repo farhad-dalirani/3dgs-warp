@@ -86,7 +86,7 @@ gaussian-splatting visualize-dataset --help
 
 ### Training
 
-To train the 3D Gaussian Splatting model, execute a training command similar to the following. Run `gaussian-splatting train --help` to view the available command-line overrides for customizing training.
+To train the 3D Gaussian Splatting model, execute a training command similar to the following.
 
 ```bash
 gaussian-splatting train /path/to/scene --output-path outputs/training/model.pt
@@ -102,7 +102,7 @@ Morover, TensorBoard logs training metrics and evaluation results by default.
 tensorboard --logdir outputs/training/tensorboard
 ```
 
-To customize the evaluation interval, disable monitoring, or configure other settings, see `--help`.
+To customize the evaluation interval, disable monitoring, or configure other settings, run `gaussian-splatting train --help`.
 See the [examples folder](examples/) for scripts that train models and open them in the viewer.
 
 
