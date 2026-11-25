@@ -214,10 +214,7 @@ class Renderer:
             depths_c=visible_depths_c,
             validate_values=validate_values,
         )
-        _sorted_tile_gaussian_pairs = _tile_gaussian_pairs[_sort_order]
-        _sorted_tile_ids, _sorted_gaussian_indices = _sorted_tile_gaussian_pairs.unbind(
-            dim=1
-        )
+        _sorted_tile_ids = tile_ids[_sort_order]
 
         # Store each tile's half-open range into the sorted Gaussian-ID array.
         _tile_ranges = tile_ranges_from_sorted_ids(
@@ -226,9 +223,8 @@ class Renderer:
             validate_values=validate_values,
         )
 
-        # Evaluate colors once per Gaussian with tile coverage, then expand
-        # them to the same front-to-back order as the projected attributes.
-        contributing_rows, overlap_color_rows = torch.unique_consecutive(
+        # Compact to one attribute row per Gaussian with tile coverage.
+        contributing_rows, overlap_rows = torch.unique_consecutive(
             covered_tiles.splat_indices, return_inverse=True
         )
         contributing_ids = global_gaussian_indices[contributing_rows]
@@ -238,12 +234,6 @@ class Renderer:
             gaussian_indices=contributing_ids,
             validate_values=validate_values,
         )
-        _sorted_visible_indices = covered_tiles.splat_indices[_sort_order]
-        _sorted_means_px = visible_means_px[_sorted_visible_indices]
-        _sorted_covariances_px = visible_covariances_px[_sorted_visible_indices]
-        _sorted_colors = contributing_colors[overlap_color_rows[_sort_order]]
-        _sorted_opacities = gaussian_model.opacities[_sorted_gaussian_indices]
-
         stats = None
         if collect_stats:
             if visible_means_px.requires_grad:
@@ -259,10 +249,11 @@ class Renderer:
             image_width=camera.width,
             image_height=camera.height,
             tile_ranges=_tile_ranges,
-            sorted_means_px=_sorted_means_px,
-            sorted_covariances_px=_sorted_covariances_px,
-            sorted_colors=_sorted_colors,
-            sorted_opacities=_sorted_opacities,
+            sorted_means_px=visible_means_px[contributing_rows],
+            sorted_covariances_px=visible_covariances_px[contributing_rows],
+            sorted_colors=contributing_colors,
+            sorted_opacities=gaussian_model.opacities[contributing_ids],
+            overlap_ids=overlap_rows[_sort_order].to(torch.int32),
         )
         return image, stats
 
@@ -275,11 +266,13 @@ class Renderer:
         sorted_covariances_px: torch.Tensor,
         sorted_colors: torch.Tensor,
         sorted_opacities: torch.Tensor,
+        *,
+        overlap_ids: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Composite tile-sorted projected Gaussians onto a black RGB canvas.
 
-        Every input row represents one Gaussian-tile overlap. Rows must be
-        grouped by tile and ordered from nearest to farthest inside each tile.
+        Overlaps must be grouped by tile and ordered from nearest to farthest
+        inside each tile. The optional overlap IDs map them to attribute rows.
         tile_ranges[t] supplies the half-open [start, end) interval for
         tile t; empty tiles use start == end.
 
@@ -293,15 +286,16 @@ class Renderer:
         Args:
             image_width: Output image width in pixels.
             image_height: Output image height in pixels.
-            tile_ranges: Half-open ranges into all sorted attribute tensors,
+            tile_ranges: Half-open ranges into the sorted overlaps,
                 with shape (T, 2) and dtype torch.int64. T must
                 equal the number of image tiles for self.tile_size.
-            sorted_means_px: Duplicated projected centers with shape (M, 2).
-            sorted_covariances_px: Duplicated invertible projected covariances
-                with shape (M, 2, 2).
-            sorted_colors: Duplicated RGB colors with shape (M, 3).
-            sorted_opacities: Duplicated activated opacities with shape
-                (M, 1).
+            sorted_means_px: Projected centers with shape (N, 2).
+            sorted_covariances_px: Invertible projected covariances with
+                shape (N, 2, 2).
+            sorted_colors: RGB colors with shape (N, 3).
+            sorted_opacities: Activated opacities with shape (N, 1).
+            overlap_ids: Optional int32 mapping from sorted overlaps to Gaussian
+                attribute rows. Defaults to one row per overlap.
 
         Returns:
             Black-background RGB image with shape
@@ -312,8 +306,7 @@ class Renderer:
             Uses the Warp rasterizer on CPU and CUDA with float32 attributes.
             Supports first-order PyTorch gradients for the Gaussian attributes.
         """
-        # Convert each projected covariance once. The resulting packed conics
-        # are aligned with every other duplicated, tile-sorted attribute.
+        # Invert each attribute row once, before the Warp tile lookups.
         sorted_conics = invert_covariances_2d(
             covariances_px=sorted_covariances_px,
             validate_values=not sorted_covariances_px.is_cuda,
@@ -333,4 +326,5 @@ class Renderer:
             self.minimum_transmittance,
             self.gaussian_chunk_size,
             self.pixel_batch_size,
+            overlap_ids,
         )

@@ -141,14 +141,13 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
 
     @wp.func
     def load_gaussian_attribute_pairs_wp(
-        attributes: wp.array2d[wp.float32], batch_start: int, column: int
+        attributes: wp.array2d[wp.float32], indices: wp.tile[wp.int32], column: int
     ):
         """Load one attribute column and broadcast it across a pixel batch.
 
         Args:
-            attributes: Float32 array with shape (M, K), where M counts sorted
-                Gaussian-tile overlaps and K counts attribute components.
-            batch_start: First Gaussian overlap row to load.
+            attributes: Float32 array with one row per Gaussian.
+            indices: Gaussian rows for the current batch.
             column: Attribute component index within [0, K).
 
         Returns:
@@ -160,10 +159,12 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
             Every thread in the block must participate in this cooperative call.
             The caller must ignore rows beyond the current tile's Gaussian range.
         """
-        values = wp.tile_load(
+        values = wp.tile_load_indexed(
             attributes,
+            indices=indices,
             shape=(gaussian_chunk_size, 1),
-            offset=(batch_start, column),
+            offset=(0, column),
+            axis=0,
         )
         pairs = wp.tile_broadcast(
             wp.tile_transpose(values),
@@ -216,6 +217,7 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
         tile_size: int,
         num_tile_col: int,
         tile_ranges: wp.array2d[wp.int64],
+        overlap_ids: wp.array[wp.int32],
         sorted_means_px: wp.array2d[wp.float32],
         sorted_conics: wp.array2d[wp.float32],
         sorted_colors: wp.array2d[wp.float32],
@@ -238,12 +240,13 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
             tile_size: Width and height of a square image tile in pixels.
             num_tile_col: Number of image tile columns, including edge tiles.
             tile_ranges: Int64 array with shape (T, 2), containing half-open
-                [start, end) ranges into the sorted Gaussian overlap arrays.
-            sorted_means_px: Float32 projected centers with shape (M, 2).
+                [start, end) ranges into overlap_ids.
+            overlap_ids: Int32 mapping from sorted overlaps to Gaussian rows.
+            sorted_means_px: Float32 projected centers with shape (N, 2).
             sorted_conics: Float32 inverse covariance coefficients (A, B, C)
-                with shape (M, 3).
-            sorted_colors: Float32 RGB colors with shape (M, 3).
-            sorted_opacities: Float32 activated opacities with shape (M, 1).
+                with shape (N, 3).
+            sorted_colors: Float32 RGB colors with shape (N, 3).
+            sorted_opacities: Float32 activated opacities with shape (N, 1).
             minimum_alpha: Smallest alpha accepted for blending.
             maximum_alpha: Upper bound on per-Gaussian alpha.
             minimum_transmittance: Stop a pixel before adding a contribution
@@ -281,24 +284,21 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
             pixel_pairs = make_pixel_pairs_wp(pixel_base, tile_i, tile_j, tile_size)
             batch_start = start
             while batch_start < end:
+                indices = wp.tile_load(
+                    overlap_ids, shape=(gaussian_chunk_size,), offset=(batch_start,)
+                )
                 # Rows are pixels; columns are Gaussians in depth order.
                 mean_x_pairs = load_gaussian_attribute_pairs_wp(
-                    sorted_means_px, batch_start, 0
+                    sorted_means_px, indices, 0
                 )
                 mean_y_pairs = load_gaussian_attribute_pairs_wp(
-                    sorted_means_px, batch_start, 1
+                    sorted_means_px, indices, 1
                 )
-                a_pairs = load_gaussian_attribute_pairs_wp(
-                    sorted_conics, batch_start, 0
-                )
-                b_pairs = load_gaussian_attribute_pairs_wp(
-                    sorted_conics, batch_start, 1
-                )
-                c_pairs = load_gaussian_attribute_pairs_wp(
-                    sorted_conics, batch_start, 2
-                )
+                a_pairs = load_gaussian_attribute_pairs_wp(sorted_conics, indices, 0)
+                b_pairs = load_gaussian_attribute_pairs_wp(sorted_conics, indices, 1)
+                c_pairs = load_gaussian_attribute_pairs_wp(sorted_conics, indices, 2)
                 opacity_pairs = load_gaussian_attribute_pairs_wp(
-                    sorted_opacities, batch_start, 0
+                    sorted_opacities, indices, 0
                 )
                 # The expensive exponential is evaluated for the complete batch
                 # before the ordered compositing loop below.
@@ -313,10 +313,11 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
                     opacity_pairs,
                     maximum_alpha,
                 )
-                colors = wp.tile_load(
+                colors = wp.tile_load_indexed(
                     sorted_colors,
+                    indices=indices,
                     shape=(gaussian_chunk_size, 3),
-                    offset=(batch_start, 0),
+                    axis=0,
                     storage="shared",
                 )
                 count = wp.min(gaussian_chunk_size, end - batch_start)
@@ -371,6 +372,7 @@ def rasterize_warp(
     pixel_batch_size: int = RendererConfig.pixel_batch_size,
     *,
     backward_buffers: tuple[torch.Tensor, torch.Tensor] | None = None,
+    overlap_ids: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Rasterize tile-sorted PyTorch tensors with the forward-only Warp kernel.
 
@@ -380,17 +382,19 @@ def rasterize_warp(
         tile_size: Positive width and height of each square image tile.
         tile_ranges: Int64 tensor with shape (T, 2) containing half-open
             [start, end) overlap ranges for all image tiles.
-        sorted_means_px: Float32 projected centers with shape (M, 2).
+        sorted_means_px: Float32 projected centers with shape (N, 2).
         sorted_conics: Float32 packed inverse covariances (A, B, C) with
-            shape (M, 3).
-        sorted_colors: Float32 RGB colors with shape (M, 3).
-        sorted_opacities: Float32 activated opacities with shape (M, 1).
+            shape (N, 3).
+        sorted_colors: Float32 RGB colors with shape (N, 3).
+        sorted_opacities: Float32 activated opacities with shape (N, 1).
         minimum_alpha: Smallest alpha accepted for blending.
         maximum_alpha: Upper bound on per-Gaussian alpha.
         minimum_transmittance: Pixel traversal stops before a contribution
             would reduce transmittance below this threshold.
         gaussian_chunk_size: Compile-time number of Gaussians per batch.
         pixel_batch_size: Compile-time pixels per batch and CUDA block size.
+        overlap_ids: Optional int32 mapping from sorted overlaps to Gaussian
+            attribute rows. Defaults to an identity mapping.
         backward_buffers: Optional writable contiguous (H, W) tensors on the
             input device for float32 final transmittance and int32 last
             contributor position, respectively.
@@ -438,6 +442,18 @@ def rasterize_warp(
             )
     if tile_ranges.dtype != torch.int64 or tile_ranges.shape != (rows * cols, 2):
         raise ValueError("tile_ranges must be int64 with shape (number of tiles, 2)")
+    if overlap_ids is None:
+        overlap_ids = torch.arange(
+            count, device=sorted_means_px.device, dtype=torch.int32
+        )
+    if (
+        overlap_ids.ndim != 1
+        or overlap_ids.dtype != torch.int32
+        or overlap_ids.device != sorted_means_px.device
+    ):
+        raise ValueError(
+            "overlap_ids must be a 1D int32 tensor on the attribute device"
+        )
     canvas = sorted_means_px.new_zeros((3, image_height, image_width))
 
     if backward_buffers is None:
@@ -460,7 +476,7 @@ def rasterize_warp(
     wp.init()
     arrays = [
         wp.from_torch(t.contiguous(), requires_grad=False)
-        for t in (tile_ranges, *attributes)
+        for t in (tile_ranges, overlap_ids, *attributes)
     ]
     stream = None
     if canvas.is_cuda:
@@ -492,6 +508,7 @@ def rasterize_warp(
 def rasterizer_backward_wp(
     grad_canvas: wp.array3d[wp.float32],
     tile_ranges: wp.array2d[wp.int64],
+    overlap_ids: wp.array[wp.int32],
     means: wp.array2d[wp.float32],
     conics: wp.array2d[wp.float32],
     colors: wp.array2d[wp.float32],
@@ -513,11 +530,12 @@ def rasterizer_backward_wp(
         grad_canvas: Float32 upstream RGB gradient with shape (3, H, W).
         tile_ranges: Int64 array with shape (T, 2) of half-open sorted overlap
             ranges for the T image tiles.
-        means: Float32 projected centers with shape (M, 2) for M overlaps.
+        overlap_ids: Int32 mapping from sorted overlaps to Gaussian rows.
+        means: Float32 projected centers with shape (N, 2) for N Gaussians.
         conics: Float32 packed inverse covariance coefficients (A, B, C) with
-            shape (M, 3).
-        colors: Float32 RGB colors with shape (M, 3).
-        opacities: Float32 activated opacities with shape (M, 1).
+            shape (N, 3).
+        colors: Float32 RGB colors with shape (N, 3).
+        opacities: Float32 activated opacities with shape (N, 1).
         final_transmittance: Float32 remaining transmittance from the forward
             pass, with shape (H, W).
         last_contributor: Int32 array with shape (H, W) of 1-based positions
@@ -553,14 +571,15 @@ def rasterizer_backward_wp(
     before_zero = float(1.0)
     if transmittance == 0.0:
         for row in range(start, end):
+            gaussian_id = overlap_ids[row]
             evaluation = gaussian_power_alpha_wp(
                 pixel,
-                means[row, 0],
-                means[row, 1],
-                conics[row, 0],
-                conics[row, 1],
-                conics[row, 2],
-                opacities[row, 0],
+                means[gaussian_id, 0],
+                means[gaussian_id, 1],
+                conics[gaussian_id, 0],
+                conics[gaussian_id, 1],
+                conics[gaussian_id, 2],
+                opacities[gaussian_id, 0],
                 maximum_alpha,
             )
             if evaluation[0] <= 0.0 and evaluation[1] >= minimum_alpha:
@@ -572,10 +591,13 @@ def rasterizer_backward_wp(
 
     behind = wp.vec3(0.0)
     for row in range(end - 1, start - 1, -1):
-        mean = wp.vec2(means[row, 0], means[row, 1])
-        conic = wp.vec3(conics[row, 0], conics[row, 1], conics[row, 2])
+        gaussian_id = overlap_ids[row]
+        mean = wp.vec2(means[gaussian_id, 0], means[gaussian_id, 1])
+        conic = wp.vec3(
+            conics[gaussian_id, 0], conics[gaussian_id, 1], conics[gaussian_id, 2]
+        )
         power, weight = gaussian_falloff_2d_wp(pixel, mean, conic)
-        raw_alpha = opacities[row, 0] * weight
+        raw_alpha = opacities[gaussian_id, 0] * weight
         alpha = wp.min(maximum_alpha, raw_alpha)
         if power <= 0.0 and alpha >= minimum_alpha:
             remaining = 1.0 - alpha
@@ -584,31 +606,39 @@ def rasterizer_backward_wp(
             elif row < zero_row or zero_row == -1:
                 transmittance = transmittance / remaining
 
-            rgb = wp.vec3(colors[row, 0], colors[row, 1], colors[row, 2])
+            rgb = wp.vec3(
+                colors[gaussian_id, 0], colors[gaussian_id, 1], colors[gaussian_id, 2]
+            )
             color_scale = transmittance * alpha
             for channel in range(3):
                 wp.atomic_add(
-                    grad_colors, row, channel, color_scale * grad_rgb[channel]
+                    grad_colors, gaussian_id, channel, color_scale * grad_rgb[channel]
                 )
 
             # Match torch.clamp_max: saturated alpha has zero derivative above
             # the cap, and passes the incoming derivative at equality.
             if raw_alpha <= maximum_alpha:
                 grad_alpha = transmittance * wp.dot(grad_rgb, rgb - behind)
-                wp.atomic_add(grad_opacities, row, 0, grad_alpha * weight)
+                wp.atomic_add(grad_opacities, gaussian_id, 0, grad_alpha * weight)
                 grad_power = grad_alpha * raw_alpha
                 delta = pixel - mean
                 dx = delta[0]
                 dy = delta[1]
                 wp.atomic_add(
-                    grad_means, row, 0, grad_power * (conic[0] * dx + conic[1] * dy)
+                    grad_means,
+                    gaussian_id,
+                    0,
+                    grad_power * (conic[0] * dx + conic[1] * dy),
                 )
                 wp.atomic_add(
-                    grad_means, row, 1, grad_power * (conic[1] * dx + conic[2] * dy)
+                    grad_means,
+                    gaussian_id,
+                    1,
+                    grad_power * (conic[1] * dx + conic[2] * dy),
                 )
-                wp.atomic_add(grad_conics, row, 0, -0.5 * grad_power * dx * dx)
-                wp.atomic_add(grad_conics, row, 1, -grad_power * dx * dy)
-                wp.atomic_add(grad_conics, row, 2, -0.5 * grad_power * dy * dy)
+                wp.atomic_add(grad_conics, gaussian_id, 0, -0.5 * grad_power * dx * dx)
+                wp.atomic_add(grad_conics, gaussian_id, 1, -grad_power * dx * dy)
+                wp.atomic_add(grad_conics, gaussian_id, 2, -0.5 * grad_power * dy * dy)
 
             behind = alpha * rgb + remaining * behind
 
@@ -625,6 +655,7 @@ def rasterize_warp_backward(
     tile_size: int,
     minimum_alpha: float,
     maximum_alpha: float,
+    overlap_ids: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Launch the Warp kernel for first-order rasterization gradients.
 
@@ -632,11 +663,13 @@ def rasterize_warp_backward(
         grad_canvas: Float32 upstream RGB gradient with shape (3, H, W).
         tile_ranges: Int64 tensor with shape (T, 2) of half-open sorted overlap
             ranges for the T image tiles.
-        means: Float32 projected centers with shape (M, 2) for M overlaps.
+        overlap_ids: Optional int32 mapping from sorted overlaps to Gaussian
+            attribute rows. Defaults to an identity mapping.
+        means: Float32 projected centers with shape (N, 2) for N Gaussians.
         conics: Float32 packed inverse covariance coefficients (A, B, C) with
-            shape (M, 3).
-        colors: Float32 RGB colors with shape (M, 3).
-        opacities: Float32 activated opacities with shape (M, 1).
+            shape (N, 3).
+        colors: Float32 RGB colors with shape (N, 3).
+        opacities: Float32 activated opacities with shape (N, 1).
         final_transmittance: Float32 remaining transmittance from the forward
             pass, with shape (H, W).
         last_contributor: Int32 tensor with shape (H, W) of 1-based positions
@@ -660,9 +693,14 @@ def rasterize_warp_backward(
     gradients = grad_means, grad_conics, grad_colors, grad_opacities
     height, width = final_transmittance.shape
     tile_cols = (width + tile_size - 1) // tile_size
+    if overlap_ids is None:
+        overlap_ids = torch.arange(
+            means.shape[0], device=means.device, dtype=torch.int32
+        )
     tensors = (
         grad_canvas,
         tile_ranges,
+        overlap_ids,
         means,
         conics,
         colors,

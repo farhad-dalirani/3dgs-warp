@@ -99,8 +99,9 @@ def test_warp_matches_reference(
 @pytest.mark.parametrize(
     "maximum_alpha,minimum_transmittance", [(0.8, 0.08), (1.0, 0.0)]
 )
+@pytest.mark.parametrize("shared_attributes", [False, True])
 def test_warp_backward_matches_reference(
-    device, maximum_alpha, minimum_transmittance, monkeypatch
+    device, maximum_alpha, minimum_transmittance, shared_attributes, monkeypatch
 ):
     monkeypatch.setattr(
         wp.config, "kernel_cache_dir", "/tmp/gaussian-splatting-warp-cache"
@@ -122,9 +123,17 @@ def test_warp_backward_matches_reference(
     colors = torch.linspace(0.1, 0.9, 15, device=device).reshape(5, 3)
     opacities = torch.tensor([[0.6], [0.01], [1.0], [0.75], [0.4]], device=device)
     inputs = tuple(t.requires_grad_() for t in (means, covariances, colors, opacities))
-    ranges = torch.tensor([[0, 5], [5, 5]], device=device)
-    actual = renderer.rasterizer(3, 2, ranges, *inputs)
-    expected = reference_rasterizer(renderer, 3, 2, ranges, *inputs)
+    if shared_attributes:
+        ids = torch.tensor([0, 1, 2, 3, 4, 4, 0], device=device)
+        ranges = torch.tensor([[0, 5], [5, 7]], device=device)
+        actual = renderer.rasterizer(3, 2, ranges, *inputs, overlap_ids=ids.int())
+        expected = reference_rasterizer(
+            renderer, 3, 2, ranges, *(attribute[ids] for attribute in inputs)
+        )
+    else:
+        ranges = torch.tensor([[0, 5], [5, 5]], device=device)
+        actual = renderer.rasterizer(3, 2, ranges, *inputs)
+        expected = reference_rasterizer(renderer, 3, 2, ranges, *inputs)
     grad_canvas = (
         torch.linspace(-0.5, 0.5, 18, device=device).reshape(2, 3, 3).permute(2, 0, 1)
     )

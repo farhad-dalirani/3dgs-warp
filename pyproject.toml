@@ -23,7 +23,7 @@ dependencies = [
     "torch",          # CPU version; GPU is installed separately via Makefile
     "torchvision",     # CPU version; GPU is installed separately via Makefile
     "torchmetrics[image]",
-    "warp-lang",    # NVIDIA warp for kernel programming
+    "warp-lang>=1.19",    # NVIDIA warp for kernel programming
     "matplotlib",
     "viser==1.1.1"
 ]

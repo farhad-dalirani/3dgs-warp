@@ -23,6 +23,7 @@ class RasterizerFunction(torch.autograd.Function):
         minimum_transmittance: float,
         gaussian_chunk_size: int,
         pixel_batch_size: int,
+        overlap_ids: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Render an RGB image and save per-pixel state for backpropagation.
 
@@ -33,11 +34,11 @@ class RasterizerFunction(torch.autograd.Function):
             tile_size: Width and height of each square image tile in pixels.
             tile_ranges: Int64 tensor with shape (T, 2) of half-open ranges
                 into the sorted overlap rows for the T image tiles.
-            sorted_means_px: Float32 projected centers with shape (M, 2).
+            sorted_means_px: Float32 projected centers with shape (N, 2).
             sorted_conics: Float32 packed inverse covariance coefficients
-                (A, B, C) with shape (M, 3).
-            sorted_colors: Float32 RGB colors with shape (M, 3).
-            sorted_opacities: Float32 activated opacities with shape (M, 1).
+                (A, B, C) with shape (N, 3).
+            sorted_colors: Float32 RGB colors with shape (N, 3).
+            sorted_opacities: Float32 activated opacities with shape (N, 1).
             minimum_alpha: Smallest alpha retained for blending.
             maximum_alpha: Upper bound applied to alpha before blending.
             minimum_transmittance: Cutoff below which a candidate contribution
@@ -45,14 +46,16 @@ class RasterizerFunction(torch.autograd.Function):
             gaussian_chunk_size: Number of Gaussians evaluated per Warp batch.
             pixel_batch_size: Number of pixels per Warp batch and CUDA threads
                 per block.
+            overlap_ids: Optional int32 mapping from sorted overlaps to Gaussian
+                attribute rows. Defaults to an identity mapping.
 
         Returns:
             A float32 black-background RGB tensor with shape
             (3, image_height, image_width) on the input device.
 
         Note:
-            M counts Gaussian-tile overlaps. Rows are grouped by tile and
-            ordered front to back. When an input needs gradients, the context
+            Overlaps are grouped by tile and ordered front to back. When an
+            input needs gradients, the context
             saves each pixel's final transmittance and last contributor.
         """
         backward_buffers = None
@@ -78,6 +81,7 @@ class RasterizerFunction(torch.autograd.Function):
             gaussian_chunk_size=gaussian_chunk_size,
             pixel_batch_size=pixel_batch_size,
             backward_buffers=backward_buffers,
+            overlap_ids=overlap_ids,
         )
 
         if backward_buffers is not None:
@@ -88,6 +92,7 @@ class RasterizerFunction(torch.autograd.Function):
                 sorted_colors,
                 sorted_opacities,
                 *backward_buffers,
+                overlap_ids,
             )
         ctx.tile_size = tile_size
         ctx.minimum_alpha = minimum_alpha
@@ -106,17 +111,19 @@ class RasterizerFunction(torch.autograd.Function):
                 (3, image_height, image_width).
 
         Returns:
-            A 13-element tuple in forward argument order, excluding ctx.
+            Gradients in forward argument order, excluding ctx.
             The entries for means, conics, colors, and opacities are tensors
             shaped like their inputs when gradients are required. All other
             entries are None.
         """
+        *inputs, overlap_ids = ctx.saved_tensors
         gradients = rasterize_warp_backward(
             grad_output,
-            *ctx.saved_tensors,
+            *inputs,
             tile_size=ctx.tile_size,
             minimum_alpha=ctx.minimum_alpha,
             maximum_alpha=ctx.maximum_alpha,
+            overlap_ids=overlap_ids,
         )
         attribute_gradients = tuple(
             gradient if needed else None
@@ -135,4 +142,5 @@ class RasterizerFunction(torch.autograd.Function):
             None,
             None,
             None,
-        )
+            None,
+        )[: len(ctx.needs_input_grad)]
