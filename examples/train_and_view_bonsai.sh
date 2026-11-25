@@ -1,0 +1,13 @@
+# Train on the half-resolution Bonsai benchmark images.
+gaussian-splatting train /home/faipc/datasets/MipNeRF-360-dataset/360_v2/bonsai \
+  --images-dir images_2 \
+  --split-strategy graphdeco \
+  --image-downscale 1 \
+  --resolution-warmup-steps \
+  --no-screen-space-pruning \
+  --device cuda \
+  --iterations 30000 \
+  --output-path outputs/bonsai/training/model.pt
+
+# Open the trained model in the interactive viewer.
+gaussian-splatting inference outputs/bonsai/training/model.pt /home/faipc/datasets/MipNeRF-360-dataset/360_v2/bonsai

@@ -84,11 +84,6 @@ To train the 3D Gaussian Splatting model, execute a training command similar to 
 gaussian-splatting train /path/to/scene --output-path outputs/training/model.pt
 ```
 
-Training defaults to a seeded random split with 10% of views held out. Use
-`--split-strategy graphdeco` to hold out every eighth registered image in
-filename order, starting with the first image. `--test-fraction` applies to
-the random strategy.
-
 After training, the 3D Gaussian Splatting model is saved to the specified output path. The saved model contains the learned 3D Gaussian positions, scales, rotations, opacities, and spherical harmonic color coefficients.
 
 Checkpoints are saved every 1,000 steps and on graceful shutdown.
@@ -100,6 +95,7 @@ tensorboard --logdir outputs/training/tensorboard
 ```
 
 To customize the evaluation interval, disable monitoring, or configure other settings, see `--help`.
+See the [examples folder](examples/) for scripts that train models and open them in the viewer.
 
 
 ### Inference
@@ -145,4 +141,5 @@ Released under the MIT License. For used datasets, please check their respective
 - Kerbl, B., Kopanas, G., Leimkühler, T. and Drettakis, G., 2023. 3d gaussian splatting for real-time radiance field rendering. ACM Trans. Graph., 42(4), pp.139-1.
 - Barron, J.T., Mildenhall, B., Verbin, D., Srinivasan, P.P. and Hedman, P., 2022, June. Mip-nerf 360: Unbounded anti-aliased neural radiance fields. In 2022 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) (pp. 5460-5469). IEEE.
 - Schonberger, J.L. and Frahm, J.M., 2016. Structure-from-motion revisited. In Proceedings of the IEEE conference on computer vision and pattern recognition (pp. 4104-4113).
+- Macklin, M. (2022) Warp: A High-performance Python Framework for GPU Simulation and Graphics [Software]. Available at: https://github.com/NVIDIA/warp.
 ```
