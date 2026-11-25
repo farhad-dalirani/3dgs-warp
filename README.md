@@ -15,6 +15,13 @@ The goal is to provide a clean, accessible, and extensible codebase for understa
 
 ## Quick Installation
 
+0. Clone the repository and enter its directory
+
+```bash
+git clone https://github.com/farhad-dalirani/3D-Gaussian-Splatting-From-Scratch.git
+cd 3D-Gaussian-Splatting-From-Scratch
+```
+
 1. Create a virtual environment
 
 ``` bash
