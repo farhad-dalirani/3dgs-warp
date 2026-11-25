@@ -11,7 +11,9 @@ gaussian-splatting train \
   --output-path outputs/bicycle/training/model.pt
 
 # Interactive inference
-gaussian-splatting inference outputs/bicycle/training/model.pt  /home/faipc/datasets/MipNeRF-360-dataset/360_v2/bicycle
+gaussian-splatting inference outputs/bicycle/training/model.pt \
+  /home/faipc/datasets/MipNeRF-360-dataset/360_v2/bicycle \
+  --max-view-size 1920
 
 # Render the held-out views to PNG.
 gaussian-splatting inference outputs/bicycle/training/model.pt \

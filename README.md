@@ -117,8 +117,9 @@ gaussian-splatting inference outputs/training/model.pt /path/to/scene
 ```
 
 Open the localhost URL printed by the command. The viewer centers a lossless PNG at its native size
-with pixelated scaling. Use `--max-view-size 1237` to render with a 1237-pixel long edge. The other
-dimension follows the starting scene camera's aspect ratio. Frames larger than the window are clipped.
+with pixelated scaling. The longest edge defaults to 1280 pixels and can be set with
+`--max-view-size`. The other dimension follows the starting scene camera's aspect ratio.
+Frames larger than the window are clipped.
 
 Also, you can render the held-out COLMAP cameras to PNG with the same model.
 

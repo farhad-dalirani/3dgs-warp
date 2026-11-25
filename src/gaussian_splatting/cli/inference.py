@@ -60,8 +60,8 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
     viewer.add_argument(
         "--max-view-size",
         type=positive_int,
-        default=960,
-        help="Longest edge of the live render in pixels, displayed at native size.",
+        default=1280,
+        help="Longest edge of the live render in pixels (default: 1280).",
     )
     batch = parser.add_argument_group("batch rendering")
     batch.add_argument(
