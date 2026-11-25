@@ -12,6 +12,7 @@ The goal is to provide a clean, accessible, and extensible codebase for understa
 - **Thoroughly documented**: implementations are accompanied by documentation to make the underlying ideas and algorithms easier to follow.
 - **Interactive dataset visualization**: explore COLMAP point clouds, train/test camera poses, and source images in Viser.
 
+---
 
 ## Quick Installation
 
@@ -47,6 +48,8 @@ If you want to change the version of cuda enabled torch (currently CUDA 12.8), y
 ``` bash
 make check-gpu
 ```
+
+---
 
 ## How To Use
 
@@ -132,10 +135,16 @@ gaussian-splatting inference --help
 
 See the [examples folder](examples/) for interactive and batch inference commands.
 
+---
+
 ## Results
+
+---
 
 ## License
 Released under the MIT License. For used datasets, please check their respective licenses.
+
+---
 
 ## References
 ```
