@@ -70,8 +70,6 @@ gaussian-splatting visualize-dataset /path/to/scene
 
 Open the localhost URL printed by the command in your browser. Orbit, pan, and zoom around the sparse point cloud, or click a camera frustum to jump to its pose. Blue frustums are training views and orange frustums are test views. The controls let you hide either split or the point cloud.
 
-The command also saves a standalone HTML snapshot in `outputs/viser/`. Open that file in a browser to explore the scene offline. Use `--no-save` for a live session only, or `--no-spawn` to export a snapshot and exit. Set `--test-fraction` to match training if you changed the default split.
-
 ```bash
 gaussian-splatting visualize-dataset --help
 ```
