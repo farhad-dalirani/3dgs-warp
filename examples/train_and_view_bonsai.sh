@@ -11,3 +11,13 @@ gaussian-splatting train /home/faipc/datasets/MipNeRF-360-dataset/360_v2/bonsai 
 
 # Open the trained model in the interactive viewer.
 gaussian-splatting inference outputs/bonsai/training/model.pt /home/faipc/datasets/MipNeRF-360-dataset/360_v2/bonsai
+
+# Render the held-out views to PNG.
+gaussian-splatting inference outputs/bonsai/training/model.pt \
+  /home/faipc/datasets/MipNeRF-360-dataset/360_v2/bonsai \
+  --images-dir images_2 \
+  --split-strategy graphdeco \
+  --split test \
+  --image-downscale 2 \
+  --device cuda \
+  --output-dir outputs/bonsai/test-png

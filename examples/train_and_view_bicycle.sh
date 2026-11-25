@@ -10,6 +10,15 @@ gaussian-splatting train \
   --iterations 30000 \
   --output-path outputs/bicycle/training/model.pt
 
-
-# Interactive Inferece
+# Interactive inference
 gaussian-splatting inference outputs/bicycle/training/model.pt  /home/faipc/datasets/MipNeRF-360-dataset/360_v2/bicycle
+
+# Render the held-out views to PNG.
+gaussian-splatting inference outputs/bicycle/training/model.pt \
+  /home/faipc/datasets/MipNeRF-360-dataset/360_v2/bicycle \
+  --images-dir images_4 \
+  --split-strategy graphdeco \
+  --split test \
+  --image-downscale 4 \
+  --device cuda \
+  --output-dir outputs/bicycle/test-png
