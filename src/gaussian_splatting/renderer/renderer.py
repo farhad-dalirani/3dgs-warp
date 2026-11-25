@@ -145,6 +145,7 @@ class Renderer:
         # CUDA intermediates are produced by the renderer itself. Skip value
         # checks that read device scalars; direct utility calls stay validated.
         validate_values = not all_means_w.is_cuda
+        use_cached_covariances = world_covariances is not None
         if world_covariances is None:
             world_covariances = gaussian_model.compute_covariances_w(
                 validate_values=validate_values
@@ -163,10 +164,15 @@ class Renderer:
         visible_covariances_w = world_covariances[global_gaussian_indices]
 
         visible_means_c = all_means_c[global_gaussian_indices]
-        visible_covariances_c = transform_gaussian_covariances_world_to_camera(
-            covariances_w=visible_covariances_w,
-            rotation_wc=camera.rotation,
-        )
+        if use_cached_covariances:
+            projection_covariances = visible_covariances_w
+            projection_rotation = camera.rotation
+        else:
+            projection_covariances = transform_gaussian_covariances_world_to_camera(
+                covariances_w=visible_covariances_w,
+                rotation_wc=camera.rotation,
+            )
+            projection_rotation = None
 
         # Project the surviving Gaussians into image space.
         visible_means_px, visible_depths_c = project_gaussian_means_camera_to_pixels(
@@ -174,13 +180,14 @@ class Renderer:
             camera=camera,
         )
         visible_covariances_px = project_gaussian_covariances_camera_to_pixels(
-            covariances_c=visible_covariances_c,
+            covariances_c=projection_covariances,
             means_c=visible_means_c,
             focal_lengths_px=camera.focal_length,
             tan_half_fov=camera.tan_half_fov,
             guard_band_factor=self.guard_band_factor,
             minimum_variance_px=self.minimum_variance_px,
             validate_values=validate_values,
+            rotation_wc=projection_rotation,
         )
 
         # Remove singular covariances while keeping all projected rows aligned.

@@ -54,6 +54,7 @@ def project_gaussian_covariances_camera_to_pixels(
     minimum_variance_px: float = 0.3,
     *,
     validate_values: bool = True,
+    rotation_wc: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Project camera-space Gaussian covariances into pixel space.
 
@@ -69,8 +70,9 @@ def project_gaussian_covariances_camera_to_pixels(
     Args:
         validate_values: Check tensor values, requiring CUDA synchronization.
             Set False only for trusted inputs; shape and dtype checks remain.
-        covariances_c: Camera-space covariance matrices with shape
-            (N, 3, 3).
+        covariances_c: Covariance matrices with shape (N, 3, 3). These
+            are in world space if rotation_wc is supplied.
+        rotation_wc: Optional world-to-camera rotation with shape (3, 3).
         means_c: Camera-space Gaussian centers with shape (N, 3).
         focal_lengths_px: Focal lengths (fx, fy) in pixels with shape
             (2,).
@@ -161,6 +163,13 @@ def project_gaussian_covariances_camera_to_pixels(
     J[:, 1, 1] = fy / z
     J[:, 1, 2] = -(fy * y_for_j) / (z * z)
 
+    if rotation_wc is not None:
+        if rotation_wc.shape != (3, 3):
+            raise ValueError("Expected rotation_wc shape (3, 3)")
+        if rotation_wc.device != J.device or rotation_wc.dtype != J.dtype:
+            raise ValueError("All inputs must use the same device and dtype")
+        # Compose the rotation with the Jacobian before projecting covariance.
+        J = (J.reshape(-1, 3) @ rotation_wc).reshape_as(J)
     covariances_px = J @ covariances_c @ J.mT
     identity_px = torch.eye(2, dtype=means_c.dtype, device=means_c.device)
     covariances_px = covariances_px + minimum_variance_px * identity_px
