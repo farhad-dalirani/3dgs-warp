@@ -85,6 +85,8 @@ class Renderer:
         self,
         camera: Camera,
         gaussian_model: GaussianSplattingModel,
+        *,
+        world_covariances: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Project, bin, sort, and rasterize a Gaussian scene for one camera.
 
@@ -100,6 +102,9 @@ class Renderer:
             gaussian_model: Gaussian scene supplying geometry, spherical
                 harmonics for view-dependent colors, and activated opacities.
 
+            world_covariances: Optional precomputed (N, 3, 3) covariance for a
+                fixed inference model. For training, omit this argument.
+
         Returns:
             Black-background RGB image with shape
             (3, camera.height, camera.width) on the model's device and with
@@ -111,7 +116,12 @@ class Renderer:
                 incompatible. CUDA rendering assumes finite model parameters
                 and skips synchronizing tensor-value checks.
         """
-        image, _ = self._render(camera, gaussian_model, collect_stats=False)
+        image, _ = self._render(
+            camera,
+            gaussian_model,
+            collect_stats=False,
+            world_covariances=world_covariances,
+        )
         return image
 
     def render_with_stats(
@@ -128,15 +138,17 @@ class Renderer:
         gaussian_model: GaussianSplattingModel,
         *,
         collect_stats: bool,
+        world_covariances: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, ScreenSpaceStats | None]:
         """Share the rendering pipeline with and without training statistics."""
         all_means_w = gaussian_model.means_w
         # CUDA intermediates are produced by the renderer itself. Skip value
         # checks that read device scalars; direct utility calls stay validated.
         validate_values = not all_means_w.is_cuda
-        all_covariances_w = gaussian_model.compute_covariances_w(
-            validate_values=validate_values
-        )
+        if world_covariances is None:
+            world_covariances = gaussian_model.compute_covariances_w(
+                validate_values=validate_values
+            )
 
         # Transform Gaussians into camera coordinates.
         all_means_c = transform_gaussian_means_world_to_camera(
@@ -148,7 +160,7 @@ class Renderer:
         global_gaussian_indices = self.culling.indices_beyond_near_plane(
             means_c=all_means_c, validate_values=validate_values
         )
-        visible_covariances_w = all_covariances_w[global_gaussian_indices]
+        visible_covariances_w = world_covariances[global_gaussian_indices]
 
         visible_means_c = all_means_c[global_gaussian_indices]
         visible_covariances_c = transform_gaussian_covariances_world_to_camera(

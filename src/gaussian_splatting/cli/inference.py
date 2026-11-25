@@ -2,11 +2,16 @@ import argparse
 import sys
 from pathlib import Path
 
+import torch
 from PIL import Image
 from tqdm import tqdm
 
 from gaussian_splatting.cli.arguments import positive_int, unit_float
-from gaussian_splatting.config import DatasetConfig, GaussianSplattingModelConfig
+from gaussian_splatting.config import (
+    DatasetConfig,
+    GaussianSplattingModelConfig,
+    RendererConfig,
+)
 from gaussian_splatting.data import create_colmap_dataset
 from gaussian_splatting.inference import render_rgb
 from gaussian_splatting.model import GaussianSplattingModel
@@ -38,6 +43,12 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
         type=unit_float,
         default=defaults.test_fraction,
         help="Fraction of views to hold out with the random strategy, in [0, 1).",
+    )
+    parser.add_argument(
+        "--cache-world-covariance",
+        action=argparse.BooleanOptionalAction,
+        default=RendererConfig().cache_world_covariance,
+        help="Cache world-space covariance between frames (enabled by default).",
     )
     viewer = parser.add_argument_group("interactive viewer (default)")
     viewer.add_argument(
@@ -94,6 +105,13 @@ def run(args: argparse.Namespace) -> int:
             )
         )
 
+    world_covariances = None
+    if args.cache_world_covariance:
+        with torch.no_grad():
+            world_covariances = model.compute_covariances_w(
+                validate_values=not model.means_w.is_cuda
+            )
+
     if args.split is None:
         if dataset is not None and dataset.image_ids:
             camera = dataset.get_camera(dataset.image_ids[0])
@@ -103,7 +121,14 @@ def run(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
-        serve_inference(model, renderer, camera, args.port, args.max_view_size)
+        serve_inference(
+            model,
+            renderer,
+            camera,
+            args.port,
+            args.max_view_size,
+            world_covariances=world_covariances,
+        )
         return 0
 
     assert dataset is not None
@@ -126,7 +151,7 @@ def run(args: argparse.Namespace) -> int:
                 max(1, round(camera.width / args.image_downscale)),
                 max(1, round(camera.height / args.image_downscale)),
             )
-        image = render_rgb(model, renderer, camera)
+        image = render_rgb(model, renderer, camera, world_covariances=world_covariances)
         Image.fromarray(image).save(args.output_dir / f"{image_id:06d}.png")
 
     print(f"Saved {len(image_ids)} renders to {args.output_dir}")

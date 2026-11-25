@@ -77,6 +77,8 @@ def serve_inference(
     initial_camera: Camera,
     port: int,
     max_size: int,
+    *,
+    world_covariances: torch.Tensor | None = None,
 ) -> None:
     """Serve an interactive renderer on localhost until interrupted.
 
@@ -86,6 +88,7 @@ def serve_inference(
         initial_camera: Pose and vertical FOV of the starting view.
         port: Preferred HTTP port for the local viewer.
         max_size: Length of the render's longest edge in pixels.
+        world_covariances: Optional covariance cached for the loaded model.
     """
     position = initial_camera.camera_center.cpu().numpy()
     rotation = initial_camera.rotation.cpu().numpy()
@@ -107,7 +110,9 @@ def serve_inference(
     def render_frame(camera: Camera) -> bytes:
         """Render and encode a frame off the event loop."""
         with render_lock:
-            pixels = render_rgb(model, renderer, camera)
+            pixels = render_rgb(
+                model, renderer, camera, world_covariances=world_covariances
+            )
         return encoder.encode(pixels)
 
     @server.on_client_disconnect

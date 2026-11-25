@@ -105,6 +105,10 @@ See the [examples folder](examples/) for scripts that train models and open them
 
 ### Inference
 
+Inference caches world-space covariance on the model device by default.
+Pass `--no-cache-world-covariance` to recompute it each frame and release
+that memory between frames.
+
 Use inference to visualize trained 3D Gaussian models and render images from different viewpoints.
 
 Open a trained model in the interactive Viser viewer:

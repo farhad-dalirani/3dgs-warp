@@ -18,6 +18,7 @@ class RendererConfig:
         tile_size: Width and height of each square rasterization tile in pixels.
         gaussian_chunk_size: Gaussians evaluated per Warp batch.
         pixel_batch_size: Pixels per Warp batch and threads per CUDA block.
+        cache_world_covariance: Reuse world-space covariance across inference views.
         minimum_alpha: Smallest alpha contribution retained during
             rasterization. Smaller contributions are skipped.
         maximum_alpha: Largest alpha contribution used during rasterization.
@@ -36,6 +37,7 @@ class RendererConfig:
     minimum_transmittance: float = 1e-4
     gaussian_chunk_size: int = 32
     pixel_batch_size: int = 16 * 16
+    cache_world_covariance: bool = True
 
     def __post_init__(self) -> None:
         for name in ("gaussian_chunk_size", "pixel_batch_size"):
