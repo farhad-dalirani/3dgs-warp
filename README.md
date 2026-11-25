@@ -105,13 +105,9 @@ See the [examples folder](examples/) for scripts that train models and open them
 
 ### Inference
 
-Inference caches world-space covariance on the model device by default.
-Pass `--no-cache-world-covariance` to recompute it each frame and release
-that memory between frames.
-
 Use inference to visualize trained 3D Gaussian models and render images from different viewpoints.
 
-Open a trained model in the interactive Viser viewer:
+Open a trained 3DGS model in the interactive Viser viewer:
 
 ```bash
 gaussian-splatting inference outputs/training/model.pt /path/to/scene
@@ -119,20 +115,14 @@ gaussian-splatting inference outputs/training/model.pt /path/to/scene
 
 Open the localhost URL printed by the command. The viewer centers a lossless PNG at its native size
 with pixelated scaling. Use `--max-view-size 1237` to render with a 1237-pixel long edge. The other
-dimension follows the starting scene camera's aspect ratio. Frames larger than the window are clipped. Use batch
-inference below to save rendered images.
+dimension follows the starting scene camera's aspect ratio. Frames larger than the window are clipped.
 
-Render the held-out COLMAP cameras to PNG with the same model.
+Also, you can render the held-out COLMAP cameras to PNG with the same model.
 
 ```bash
 gaussian-splatting inference outputs/training/model.pt /path/to/scene \
   --split test --output-dir outputs/inference
 ```
-
-Pass the same `--split-strategy` used during training to render the same
-partition. For the random strategy, also match `--test-fraction`. Use
-`--split train` or `--split all` to select other views. Each PNG is named
-by its COLMAP image ID.
 
 For all rendering options, and other configuration overrides, see:
 
