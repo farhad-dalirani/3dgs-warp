@@ -11,6 +11,7 @@ from gaussian_splatting.renderer.footprints import (
     largest_eigenvalues_2d,
 )
 from gaussian_splatting.renderer.projections import (
+    project_cached_covariances_cuda,
     project_gaussian_covariances_camera_to_pixels,
     project_gaussian_means_camera_to_pixels,
     transform_gaussian_covariances_world_to_camera,
@@ -179,16 +180,32 @@ class Renderer:
             means_c=visible_means_c,
             camera=camera,
         )
-        visible_covariances_px = project_gaussian_covariances_camera_to_pixels(
-            covariances_c=projection_covariances,
-            means_c=visible_means_c,
-            focal_lengths_px=camera.focal_length,
-            tan_half_fov=camera.tan_half_fov,
-            guard_band_factor=self.guard_band_factor,
-            minimum_variance_px=self.minimum_variance_px,
-            validate_values=validate_values,
-            rotation_wc=projection_rotation,
-        )
+        if (
+            use_cached_covariances
+            and all_means_w.is_cuda
+            and all_means_w.dtype == torch.float32
+            and not torch.is_grad_enabled()
+        ):
+            visible_covariances_px = project_cached_covariances_cuda(
+                visible_covariances_w,
+                visible_means_c,
+                camera.rotation,
+                camera.focal_length,
+                camera.tan_half_fov,
+                self.guard_band_factor,
+                self.minimum_variance_px,
+            )
+        else:
+            visible_covariances_px = project_gaussian_covariances_camera_to_pixels(
+                covariances_c=projection_covariances,
+                means_c=visible_means_c,
+                focal_lengths_px=camera.focal_length,
+                tan_half_fov=camera.tan_half_fov,
+                guard_band_factor=self.guard_band_factor,
+                minimum_variance_px=self.minimum_variance_px,
+                validate_values=validate_values,
+                rotation_wc=projection_rotation,
+            )
 
         # Remove singular covariances while keeping all projected rows aligned.
         valid_covariance_mask = self.culling.invertible_covariance_mask(

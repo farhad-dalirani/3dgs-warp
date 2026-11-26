@@ -1,6 +1,7 @@
 import math
 
 import torch
+import warp as wp
 
 from gaussian_splatting.data.camera import Camera
 
@@ -309,3 +310,118 @@ def project_gaussian_means_world_to_pixels(
         camera=camera,
     )
     return means_c, means_px, depths_c
+
+
+@wp.kernel(enable_backward=False)
+def _project_cached_covariances_wp(
+    covariances: wp.array3d[wp.float32],
+    means: wp.array2d[wp.float32],
+    rotation: wp.array2d[wp.float32],
+    focal: wp.array[wp.float32],
+    tan_half_fov: wp.array[wp.float32],
+    guard_band: float,
+    minimum_variance: float,
+    projected: wp.array3d[wp.float32],
+):
+    """Write one projected covariance per thread.
+
+    For each Gaussian, compose the guard-band-clamped perspective Jacobian
+    J with the world-to-camera rotation R to form A = J @ R. Write
+    A @ covariance @ A.T and add the minimum variance to both diagonal entries.
+
+    Args:
+        covariances: World-space covariance matrices of shape (N, 3, 3).
+        means: Corresponding camera-space centers of shape (N, 3).
+        rotation: World-to-camera rotation of shape (3, 3).
+        focal: Horizontal and vertical focal lengths in pixels, shape (2,).
+        tan_half_fov: Tangents of the horizontal and vertical half fields
+            of view, shape (2,).
+        guard_band: Positive multiplier for the half-field-of-view tangents.
+        minimum_variance: Nonnegative variance added to both diagonal entries.
+        projected: Writable output of shape (N, 2, 2), in pixel units squared.
+    """
+    index = wp.tid()
+    x = means[index, 0]
+    y = means[index, 1]
+    z = means[index, 2]
+    fx = focal[0]
+    fy = focal[1]
+    lim_x = guard_band * tan_half_fov[0]
+    lim_y = guard_band * tan_half_fov[1]
+    x_for_j = wp.clamp(x / z, -lim_x, lim_x) * z
+    y_for_j = wp.clamp(y / z, -lim_y, lim_y) * z
+    row0 = wp.vec3()
+    row1 = wp.vec3()
+    for axis in range(3):
+        row0[axis] = (fx / z) * rotation[0, axis] - (
+            fx * x_for_j / (z * z)
+        ) * rotation[2, axis]
+        row1[axis] = (fy / z) * rotation[1, axis] - (
+            fy * y_for_j / (z * z)
+        ) * rotation[2, axis]
+
+    row0_cov = wp.vec3()
+    row1_cov = wp.vec3()
+    for axis in range(3):
+        column = wp.vec3(
+            covariances[index, 0, axis],
+            covariances[index, 1, axis],
+            covariances[index, 2, axis],
+        )
+        row0_cov[axis] = wp.dot(row0, column)
+        row1_cov[axis] = wp.dot(row1, column)
+    projected[index, 0, 0] = wp.dot(row0_cov, row0) + minimum_variance
+    projected[index, 0, 1] = wp.dot(row0_cov, row1)
+    projected[index, 1, 0] = wp.dot(row1_cov, row0)
+    projected[index, 1, 1] = wp.dot(row1_cov, row1) + minimum_variance
+
+
+def project_cached_covariances_cuda(
+    covariances: torch.Tensor,
+    means: torch.Tensor,
+    rotation: torch.Tensor,
+    focal: torch.Tensor,
+    tan_half_fov: torch.Tensor,
+    guard_band: float,
+    minimum_variance: float,
+) -> torch.Tensor:
+    """Project cached world-space covariances into pixel space for inference.
+
+    All inputs must be float32 tensors on the same CUDA device. The caller
+    must cull Gaussians behind the near plane and keep the covariance and
+    center rows aligned. This function launches a forward-only Warp kernel
+    on PyTorch's current CUDA stream.
+
+    Args:
+        covariances: Cached world-space covariance matrices of shape (N, 3, 3).
+        means: Camera-space centers of shape (N, 3) with positive depth.
+        rotation: World-to-camera rotation of shape (3, 3).
+        focal: Horizontal and vertical focal lengths in pixels, shape (2,).
+        tan_half_fov: Tangents of the horizontal and vertical half fields
+            of view, shape (2,).
+        guard_band: Positive multiplier for the limits used when clamping
+            normalized center coordinates in the perspective Jacobian.
+        minimum_variance: Nonnegative variance in pixels squared added to
+            both output diagonal entries.
+
+    Returns:
+        Float32 pixel-space covariance matrices of shape (N, 2, 2), in the
+        same Gaussian order and on the same CUDA device as the inputs.
+    """
+    projected = means.new_empty((means.shape[0], 2, 2))
+    if not means.shape[0]:
+        return projected
+    wp.init()
+    inputs = [
+        wp.from_torch(tensor, requires_grad=False)
+        for tensor in (covariances, means, rotation, focal, tan_half_fov)
+    ]
+    wp.launch(
+        _project_cached_covariances_wp,
+        dim=means.shape[0],
+        inputs=[*inputs, guard_band, minimum_variance],
+        outputs=[wp.from_torch(projected, requires_grad=False)],
+        device=wp.device_from_torch(means.device),
+        stream=wp.stream_from_torch(torch.cuda.current_stream(means.device)),
+    )
+    return projected

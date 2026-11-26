@@ -9,6 +9,7 @@ from gaussian_splatting.renderer.footprints import (
     three_sigma_splat_radii_2d,
 )
 from gaussian_splatting.renderer.projections import (
+    project_cached_covariances_cuda,
     project_gaussian_covariances_camera_to_pixels,
     project_gaussian_covariances_world_to_pixels,
     project_gaussian_means_camera_to_pixels,
@@ -435,6 +436,33 @@ def test_projects_covariance_with_perspective_depth_coupling() -> None:
     expected = torch.tensor([[[24.3, 6.0], [6.0, 76.8]]])
     assert covariances_px.shape == (1, 2, 2)
     torch.testing.assert_close(covariances_px, expected)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+def test_fused_cached_covariance_projection_matches_torch() -> None:
+    device = "cuda"
+    covariance = torch.tensor(
+        [
+            [[4.0, 1.0, 2.0], [1.0, 9.0, 3.0], [2.0, 3.0, 16.0]],
+            [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+        ],
+        device=device,
+    )
+    means = torch.tensor([[20.0, -12.0, 4.0], [1.0, 2.0, 3.0]], device=device)
+    rotation = torch.tensor(
+        [[0.8, 0.0, 0.6], [0.0, 1.0, 0.0], [-0.6, 0.0, 0.8]], device=device
+    )
+    focal = torch.tensor([8.0, 12.0], device=device)
+    tan_half_fov = torch.tensor([0.7, 0.5], device=device)
+
+    expected = project_gaussian_covariances_camera_to_pixels(
+        covariance, means, focal, tan_half_fov, 1.3, 0.3, rotation_wc=rotation
+    )
+    actual = project_cached_covariances_cuda(
+        covariance, means, rotation, focal, tan_half_fov, 1.3, 0.3
+    )
+
+    torch.testing.assert_close(actual, expected)
 
 
 def test_rotates_world_covariance_into_camera_frame() -> None:
