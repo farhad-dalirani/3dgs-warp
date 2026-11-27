@@ -1,5 +1,3 @@
-"""Warp rasterization of tile-sorted Gaussians and its first-order adjoint."""
-
 from functools import lru_cache
 
 import torch

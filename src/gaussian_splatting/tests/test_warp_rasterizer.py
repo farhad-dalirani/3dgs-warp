@@ -8,7 +8,7 @@ from gaussian_splatting.config import RendererConfig
 from gaussian_splatting.renderer.alpha_blending import gaussian_falloff_2d
 from gaussian_splatting.renderer.factory import create_renderer
 from gaussian_splatting.renderer.footprints import invert_covariances_2d
-from gaussian_splatting.renderer.kernels import rasterize_warp
+from gaussian_splatting.renderer.rasterizer_kernels import rasterize_warp
 from gaussian_splatting.utils.tiles import tile_id_to_pixel_coordinates
 
 

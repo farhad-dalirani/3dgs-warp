@@ -1,7 +1,10 @@
 import torch
 from torch.autograd.function import once_differentiable
 
-from gaussian_splatting.renderer.kernels import rasterize_warp, rasterize_warp_backward
+from gaussian_splatting.renderer.rasterizer_kernels import (
+    rasterize_warp,
+    rasterize_warp_backward,
+)
 
 
 class RasterizerFunction(torch.autograd.Function):
