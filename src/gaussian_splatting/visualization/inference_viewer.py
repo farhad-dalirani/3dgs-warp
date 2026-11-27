@@ -5,6 +5,7 @@ import logging
 from math import tan
 from threading import Lock
 
+import numpy as np
 import torch
 import viser
 
@@ -107,13 +108,12 @@ def serve_inference(
     workers: dict[int, asyncio.Task[None]] = {}
     logger = logging.getLogger(__name__)
 
-    def render_frame(camera: Camera) -> bytes:
-        """Render and encode a frame off the event loop."""
+    def render_frame(camera: Camera) -> np.ndarray:
+        """Render off the event loop while holding the shared GPU lock."""
         with render_lock:
-            pixels = render_rgb(
+            return render_rgb(
                 model, renderer, camera, world_covariances=world_covariances
             )
-        return encoder.encode(pixels)
 
     @server.on_client_disconnect
     async def disconnect(client: viser.ClientHandle) -> None:
@@ -131,22 +131,46 @@ def serve_inference(
         async def camera_changed(_camera: viser.CameraHandle) -> None:
             changed.set()
 
+        pending: asyncio.Queue[np.ndarray] = asyncio.Queue(maxsize=1)
+
         async def render_updates() -> None:
-            previous = ""
             while True:
                 await changed.wait()
                 changed.clear()
                 try:
                     camera = camera_from_view(client.camera, max_size, image_size)
-                    png = await asyncio.to_thread(render_frame, camera)
-                    url = frame_server.publish(client.client_id, png)
-                    current = _frame_image(url, camera.width, camera.height)
-                    frame.content = _frame_html(current, previous)
-                    previous = current
+                    pixels = await asyncio.to_thread(render_frame, camera)
+                    # Replace a frame the encoder has yet to start.
+                    if pending.full():
+                        pending.get_nowait()
+                        pending.task_done()
+                    pending.put_nowait(pixels)
                 except Exception:
                     logger.exception("Could not render client %s", client.client_id)
 
-        workers[client.client_id] = asyncio.create_task(render_updates())
+        async def encode_updates() -> None:
+            previous = ""
+            while True:
+                pixels = await pending.get()
+                pending.task_done()
+                try:
+                    png = await asyncio.to_thread(encoder.encode, pixels)
+                    url = frame_server.publish(client.client_id, png)
+                    height, width = pixels.shape[:2]
+                    current = _frame_image(url, width, height)
+                    frame.content = _frame_html(current, previous)
+                    previous = current
+                except Exception:
+                    logger.exception(
+                        "Could not encode frame for client %s", client.client_id
+                    )
+
+        async def stream_frames() -> None:
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(render_updates())
+                tasks.create_task(encode_updates())
+
+        workers[client.client_id] = asyncio.create_task(stream_frames())
         changed.set()
 
     try:
