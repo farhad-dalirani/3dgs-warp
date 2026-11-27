@@ -118,6 +118,20 @@ def copy_pixel_wp(value: wp.vec2):
     return value
 
 
+@wp.func_native(
+    """
+    #if defined(__CUDA_ARCH__)
+        return __syncthreads_or(active);
+    #else
+        return true;
+    #endif
+    """
+)
+def _tile_has_active_pixels(active: bool) -> bool:
+    """Vote across CUDA lanes; keep the existing traversal on CPU."""
+    ...
+
+
 @lru_cache(maxsize=None)
 def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
     """Get a cached Warp kernel specialized for the requested batch sizes.
@@ -341,6 +355,9 @@ def get_rasterizer_kernel(gaussian_chunk_size: int, pixel_batch_size: int):
                                 transmittance = candidate
                                 last_position = batch_start - start + g + 1
                 batch_start = batch_start + gaussian_chunk_size
+                # All lanes reach the vote before any later cooperative loads.
+                if batch_start < end and not _tile_has_active_pixels(active):
+                    break
             if (
                 pixel_local < tile_size * tile_size
                 and y < image_height

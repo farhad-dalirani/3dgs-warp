@@ -144,6 +144,29 @@ def test_warp_backward_matches_reference(
     torch.testing.assert_close(actual_grads, expected_grads, rtol=5e-5, atol=2e-6)
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+def test_tile_early_exit_preserves_forward_and_backward_state() -> None:
+    renderer = create_renderer(
+        RendererConfig(tile_size=2, gaussian_chunk_size=1, minimum_transmittance=0.1)
+    )
+    device = "cuda"
+    ranges = torch.tensor([[0, 4]], device=device)
+    inputs = (
+        torch.zeros((4, 2), device=device, requires_grad=True),
+        torch.eye(2, device=device).repeat(4, 1, 1).requires_grad_(),
+        torch.full((4, 3), 0.5, device=device, requires_grad=True),
+        torch.full((4, 1), 0.7, device=device, requires_grad=True),
+    )
+
+    actual = renderer.rasterizer(1, 1, ranges, *inputs)
+    expected = reference_rasterizer(renderer, 1, 1, ranges, *inputs)
+    actual_grads = torch.autograd.grad(actual.sum(), inputs)
+    expected_grads = torch.autograd.grad(expected.sum(), inputs)
+
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(actual_grads, expected_grads)
+
+
 def reference_rasterizer(
     self,
     image_width,
