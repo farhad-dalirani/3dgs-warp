@@ -1,25 +1,22 @@
 import torch
+import warp as wp
+from torch.autograd.function import once_differentiable
 
 from gaussian_splatting.utils.geometry import quaternion_to_rotation_matrix
+from gaussian_splatting.utils.warp_stream import warp_stream_for_tensor
 
 
-def build_covariance(
-    scales: torch.Tensor,
-    qvec: torch.Tensor,
-    *,
-    validate_values: bool = True,
-) -> torch.Tensor:
-    """Build 3D covariance matrices from scales and quaternions.
+def _validate_covariance_inputs(scales: torch.Tensor, qvec: torch.Tensor) -> None:
+    """Validate the tensor metadata required for covariance construction.
 
     Args:
-        validate_values: Check tensor values, requiring CUDA synchronization.
-            Set False only for trusted inputs; shape and dtype checks remain.
-        scales: Axis scales with shape (..., 3).
-        qvec: Quaternions with shape (..., 4) in
-            (qw, qx, qy, qz) order.
+        scales: Axis scales or log scales with shape (..., 3).
+        qvec: Quaternions with shape (..., 4) in (w, x, y, z) order.
 
-    Returns:
-        Covariance matrices with shape (..., 3, 3).
+    Raises:
+        TypeError: Either tensor has a non-floating dtype.
+        ValueError: The shapes, batch dimensions, devices, or dtypes are
+            incompatible.
     """
     if not torch.is_floating_point(scales):
         raise TypeError("Scales must have a floating-point dtype")
@@ -44,6 +41,26 @@ def build_covariance(
     if scales.device != qvec.device or scales.dtype != qvec.dtype:
         raise ValueError("Scales and quaternions must use the same device and dtype")
 
+
+def build_covariance(
+    scales: torch.Tensor,
+    qvec: torch.Tensor,
+    *,
+    validate_values: bool = True,
+) -> torch.Tensor:
+    """Build 3D covariance matrices from scales and quaternions.
+
+    Args:
+        validate_values: Check tensor values, requiring CUDA synchronization.
+            Set False only for trusted inputs; shape and dtype checks remain.
+        scales: Axis scales with shape (..., 3).
+        qvec: Quaternions with shape (..., 4) in
+            (qw, qx, qy, qz) order.
+
+    Returns:
+        Covariance matrices with shape (..., 3, 3).
+    """
+    _validate_covariance_inputs(scales, qvec)
     rotation = quaternion_to_rotation_matrix(qvec, validate_values=validate_values)
 
     # L = R @ diag(scales), implemented by scaling columns of R.
@@ -51,6 +68,146 @@ def build_covariance(
 
     # Covariance = L L.T = R diag(scales ^ 2) R.T
     return transform @ transform.mT
+
+
+@wp.kernel
+def _build_covariance_wp(
+    log_scales: wp.array(dtype=wp.vec3),
+    quaternions: wp.array(dtype=wp.vec4),
+    covariances: wp.array(dtype=wp.mat33),
+):
+    """Build one Gaussian's world-space covariance per thread.
+
+    Each thread exponentiates the axis log scales, normalizes the
+    quaternion to form a rotation R, and computes L @ L.T, where
+    L = R @ diag(scales).
+
+    Args:
+        log_scales: One vector of three axis log scales per Gaussian.
+        quaternions: One nonzero quaternion per Gaussian in (w, x, y, z) order.
+        covariances: Output array with one 3x3 matrix per Gaussian.
+    """
+    row = wp.tid()
+    q = quaternions[row]
+    q = q / wp.length(q)
+    w, x, y, z = q[0], q[1], q[2], q[3]
+    rotation = wp.mat33(
+        1.0 - 2.0 * (y * y + z * z),
+        2.0 * (x * y - w * z),
+        2.0 * (x * z + w * y),
+        2.0 * (x * y + w * z),
+        1.0 - 2.0 * (x * x + z * z),
+        2.0 * (y * z - w * x),
+        2.0 * (x * z - w * y),
+        2.0 * (y * z + w * x),
+        1.0 - 2.0 * (x * x + y * y),
+    )
+    logs = log_scales[row]
+    scales = wp.vec3(wp.exp(logs[0]), wp.exp(logs[1]), wp.exp(logs[2]))
+    transform = rotation * wp.diag(scales)
+    covariances[row] = transform * wp.transpose(transform)
+
+
+def _launch_covariance(
+    log_scales: torch.Tensor,
+    qvec: torch.Tensor,
+    covariance: torch.Tensor,
+    gradients: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None,
+) -> None:
+    """Launch covariance construction or accumulate its adjoint on PyTorch's stream.
+
+    Args:
+        log_scales: Contiguous float32 CUDA tensor of shape (N, 3).
+        qvec: Contiguous float32 CUDA tensor of shape (N, 4) in (w, x, y, z) order.
+        covariance: Contiguous float32 CUDA tensor of shape (N, 3, 3).
+            The forward kernel writes it and the adjoint uses the saved tensor.
+        gradients: When provided, launch the adjoint. Supply the zero-initialized
+            destination buffers for log-scale and quaternion gradients, followed
+            by the upstream covariance gradient. Each buffer matches the shape,
+            dtype, and device of its corresponding tensor.
+    """
+    if log_scales.shape[0] == 0:
+        return
+
+    wp.init()
+    adj_inputs = []
+    adj_outputs = []
+    if gradients is not None:
+        grad_scales, grad_qvec, grad_covariance = gradients
+        adj_inputs = [
+            wp.from_torch(grad_scales, dtype=wp.vec3, requires_grad=False),
+            wp.from_torch(grad_qvec, dtype=wp.vec4, requires_grad=False),
+        ]
+        adj_outputs = [
+            wp.from_torch(grad_covariance, dtype=wp.mat33, requires_grad=False)
+        ]
+
+    wp.launch(
+        _build_covariance_wp,
+        dim=log_scales.shape[0],
+        inputs=[
+            wp.from_torch(log_scales, dtype=wp.vec3, requires_grad=False),
+            wp.from_torch(qvec, dtype=wp.vec4, requires_grad=False),
+        ],
+        outputs=[wp.from_torch(covariance, dtype=wp.mat33, requires_grad=False)],
+        adj_inputs=adj_inputs,
+        adj_outputs=adj_outputs,
+        adjoint=gradients is not None,
+        device=wp.device_from_torch(log_scales.device),
+        stream=warp_stream_for_tensor(log_scales),
+        record_tape=False,
+    )
+
+
+class _BuildCovariance(torch.autograd.Function):
+    """Expose the fused CUDA covariance kernel and its first derivatives."""
+
+    @staticmethod
+    def forward(ctx, log_scales: torch.Tensor, qvec: torch.Tensor) -> torch.Tensor:
+        """Compute world-space covariances from float32 CUDA parameters.
+
+        Args:
+            ctx: Autograd context that saves the contiguous inputs and output
+                for the backward launch.
+            log_scales: Axis log scales with shape (N, 3).
+            qvec: Nonzero quaternions with shape (N, 4) in (w, x, y, z) order.
+
+        Returns:
+            World-space covariance matrices with shape (N, 3, 3).
+        """
+        log_scales = log_scales.contiguous()
+        qvec = qvec.contiguous()
+        covariance = log_scales.new_empty((log_scales.shape[0], 3, 3))
+        _launch_covariance(log_scales, qvec, covariance)
+        ctx.save_for_backward(log_scales, qvec, covariance)
+        return covariance
+
+    @staticmethod
+    @once_differentiable
+    def backward(
+        ctx, grad_covariance: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Compute first-order gradients with respect to both input tensors.
+
+        Args:
+            ctx: Autograd context holding the saved forward tensors.
+            grad_covariance: Upstream world-space covariance gradient of
+                shape (N, 3, 3).
+
+        Returns:
+            Gradients for the log scales and quaternions, with shapes (N, 3)
+            and (N, 4), respectively.
+        """
+        log_scales, qvec, covariance = ctx.saved_tensors
+        grad_scales = torch.zeros_like(log_scales)
+        grad_qvec = torch.zeros_like(qvec)
+        _launch_covariance(
+            log_scales,
+            qvec,
+            covariance,
+            (grad_scales, grad_qvec, grad_covariance.contiguous()),
+        )
+        return grad_scales, grad_qvec
 
 
 def build_covariance_from_parameters(
@@ -63,6 +220,9 @@ def build_covariance_from_parameters(
 
     Gaussian scales are optimized in log space so they can take any real
     value while their activated geometric scales remain strictly positive.
+    For trusted float32 CUDA batches that require gradients, Warp fuses
+    scale activation, quaternion normalization, and covariance construction
+    and computes their first derivatives in a single backward kernel.
 
     Args:
         validate_values: Check tensor values, requiring CUDA synchronization.
@@ -75,5 +235,16 @@ def build_covariance_from_parameters(
     Returns:
         Covariance matrices with shape (..., 3, 3).
     """
+    if (
+        not validate_values
+        and log_scales.is_cuda
+        and log_scales.dtype == torch.float32
+        and log_scales.ndim == 2
+        and torch.is_grad_enabled()
+        and (log_scales.requires_grad or qvec.requires_grad)
+    ):
+        _validate_covariance_inputs(log_scales, qvec)
+        return _BuildCovariance.apply(log_scales, qvec)
+
     scales = torch.exp(log_scales)
     return build_covariance(scales=scales, qvec=qvec, validate_values=validate_values)

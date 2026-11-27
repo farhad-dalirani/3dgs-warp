@@ -107,3 +107,21 @@ def test_rejects_invalid_inputs(
 ) -> None:
     with pytest.raises((TypeError, ValueError), match=message):
         build_covariance(scales, qvec)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+def test_fused_covariance_matches_torch_forward_and_backward() -> None:
+    """Compare CUDA covariance values and both input gradients with PyTorch."""
+    rng = torch.Generator(device="cuda").manual_seed(42)
+    log_scales = torch.randn((128, 3), device="cuda", generator=rng).requires_grad_()
+    qvec = torch.randn((128, 4), device="cuda", generator=rng).requires_grad_()
+    upstream = torch.randn((128, 3, 3), device="cuda", generator=rng)
+
+    expected = build_covariance_from_parameters(log_scales, qvec)
+    actual = build_covariance_from_parameters(log_scales, qvec, validate_values=False)
+    torch.testing.assert_close(actual, expected, atol=2e-5, rtol=2e-5)
+
+    expected_grads = torch.autograd.grad(expected, (log_scales, qvec), upstream)
+    actual_grads = torch.autograd.grad(actual, (log_scales, qvec), upstream)
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=True):
+        torch.testing.assert_close(actual_grad, expected_grad, atol=3e-4, rtol=3e-5)
