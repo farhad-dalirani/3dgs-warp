@@ -10,6 +10,7 @@ from tqdm import tqdm
 
 from gaussian_splatting.config import OptimizationConfig, TrainingConfig
 from gaussian_splatting.data import ColmapDataset, DatasetSample
+from gaussian_splatting.data.images import downscaled_image_size
 from gaussian_splatting.model import GaussianSplattingModel
 from gaussian_splatting.renderer.renderer import Renderer
 from gaussian_splatting.training.densification import (
@@ -232,8 +233,7 @@ def _evaluate_test_views(
 def _resize_sample(sample: DatasetSample, downscale: int) -> DatasetSample:
     """Resize a target image and match its COLMAP intrinsics to the new grid."""
     height, width = sample.pixels.shape[-2:]
-    new_height = max(1, round(height / downscale))
-    new_width = max(1, round(width / downscale))
+    new_width, new_height = downscaled_image_size(width, height, downscale)
     pixels = sample.pixels
     if (new_height, new_width) != (height, width):
         pixels = interpolate(

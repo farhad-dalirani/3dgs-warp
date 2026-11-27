@@ -1,6 +1,8 @@
 import torch
 import warp as wp
 
+from gaussian_splatting.utils.warp_stream import warp_stream_for_tensor
+
 
 @wp.kernel(enable_backward=False)
 def _nearest_neighbor_distances(
@@ -99,11 +101,7 @@ def nearest_neighbor_distances(
 
     wp.init()
     device = wp.device_from_torch(points.device)
-    stream = (
-        wp.stream_from_torch(torch.cuda.current_stream(points.device))
-        if points.is_cuda
-        else None
-    )
+    stream = warp_stream_for_tensor(points)
     positions = wp.from_torch(search_points, dtype=wp.vec3, requires_grad=False)
     distances = torch.empty((len(points), k), dtype=points.dtype, device=points.device)
     with wp.ScopedStream(stream):

@@ -13,6 +13,7 @@ from gaussian_splatting.config import (
     RendererConfig,
 )
 from gaussian_splatting.data import create_colmap_dataset
+from gaussian_splatting.data.images import downscaled_image_size
 from gaussian_splatting.inference import render_rgb
 from gaussian_splatting.model import GaussianSplattingModel
 from gaussian_splatting.renderer.factory import create_renderer
@@ -148,8 +149,9 @@ def run(args: argparse.Namespace) -> int:
         camera = dataset.get_camera(image_id)
         if args.image_downscale != 1:
             camera = camera.resized(
-                max(1, round(camera.width / args.image_downscale)),
-                max(1, round(camera.height / args.image_downscale)),
+                *downscaled_image_size(
+                    camera.width, camera.height, args.image_downscale
+                ),
             )
         image = render_rgb(model, renderer, camera, world_covariances=world_covariances)
         Image.fromarray(image).save(args.output_dir / f"{image_id:06d}.png")

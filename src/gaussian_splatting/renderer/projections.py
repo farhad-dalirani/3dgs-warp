@@ -5,6 +5,7 @@ import warp as wp
 from torch.autograd.function import once_differentiable
 
 from gaussian_splatting.data.camera import Camera
+from gaussian_splatting.utils.warp_stream import warp_stream_for_tensor
 
 
 def transform_gaussian_covariances_world_to_camera(
@@ -386,7 +387,7 @@ def project_cached_covariances_cuda(
     guard_band: float,
     minimum_variance: float,
 ) -> torch.Tensor:
-    """Project cached world-space covariances into pixel space for inference.
+    """Project precomputed world-space covariances with a forward-only launch.
 
     All inputs must be float32 tensors on the same CUDA device. The caller
     must cull Gaussians behind the near plane and keep the covariance and
@@ -394,7 +395,7 @@ def project_cached_covariances_cuda(
     on PyTorch's current CUDA stream.
 
     Args:
-        covariances: Cached world-space covariance matrices of shape (N, 3, 3).
+        covariances: World-space covariance matrices of shape (N, 3, 3).
         means: Camera-space centers of shape (N, 3) with positive depth.
         rotation: World-to-camera rotation of shape (3, 3).
         focal: Horizontal and vertical focal lengths in pixels, shape (2,).
@@ -470,7 +471,7 @@ def _launch_world_covariance_projection(
         adj_inputs=adj_inputs,
         adj_outputs=adj_outputs,
         device=wp.device_from_torch(projected.device),
-        stream=wp.stream_from_torch(torch.cuda.current_stream(projected.device)),
+        stream=warp_stream_for_tensor(projected),
         adjoint=gradients is not None,
         record_tape=False,
     )
@@ -512,9 +513,8 @@ class ProjectWorldCovariances(torch.autograd.Function):
             row order and on the same CUDA device as the inputs.
         """
         inputs = (covariances, means, rotation, focal, tan_half_fov)
-        projected = means.new_empty((means.shape[0], 2, 2))
-        _launch_world_covariance_projection(
-            inputs, projected, guard_band, minimum_variance
+        projected = project_cached_covariances_cuda(
+            *inputs, guard_band, minimum_variance
         )
         ctx.save_for_backward(*inputs, projected)
         ctx.guard_band = guard_band

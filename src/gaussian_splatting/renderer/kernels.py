@@ -6,6 +6,7 @@ import torch
 import warp as wp
 
 from gaussian_splatting.config import RendererConfig
+from gaussian_splatting.utils.warp_stream import warp_stream_for_tensor
 
 
 @wp.func
@@ -495,9 +496,7 @@ def rasterize_warp(
         wp.from_torch(t.contiguous(), requires_grad=False)
         for t in (tile_ranges, overlap_ids, *attributes)
     ]
-    stream = None
-    if canvas.is_cuda:
-        stream = wp.stream_from_torch(torch.cuda.current_stream(canvas.device))
+    stream = warp_stream_for_tensor(canvas)
     wp.launch_tiled(
         get_rasterizer_kernel(gaussian_chunk_size, pixel_batch_size),
         dim=(rows, cols),
@@ -727,9 +726,7 @@ def rasterize_warp_backward(
     )
     inputs = [wp.from_torch(t.contiguous(), requires_grad=False) for t in tensors]
     outputs = [wp.from_torch(t, requires_grad=False) for t in gradients]
-    stream = None
-    if means.is_cuda:
-        stream = wp.stream_from_torch(torch.cuda.current_stream(means.device))
+    stream = warp_stream_for_tensor(means)
     wp.launch(
         rasterizer_backward_wp,
         dim=(height, width),

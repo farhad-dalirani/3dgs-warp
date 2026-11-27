@@ -8,6 +8,7 @@ from gaussian_splatting.renderer.footprints import (
     three_sigma_splat_radii_2d,
 )
 from gaussian_splatting.utils.tiles import tile_grid_size
+from gaussian_splatting.utils.warp_stream import warp_stream_for_tensor
 
 
 @dataclass(frozen=True)
@@ -275,7 +276,7 @@ def build_tile_keys_cuda(
 
     wp.init()
     device = wp.device_from_torch(means.device)
-    stream = wp.stream_from_torch(torch.cuda.current_stream(means.device))
+    stream = warp_stream_for_tensor(means)
     rectangles = means.new_empty((count, 4), dtype=torch.int32)
     counts = means.new_empty((count,), dtype=torch.int64)
     warp_rectangles = wp.from_torch(rectangles, requires_grad=False)

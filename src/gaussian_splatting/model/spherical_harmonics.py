@@ -10,6 +10,8 @@ import torch
 import warp as wp
 from torch.autograd.function import FunctionCtx, once_differentiable
 
+from gaussian_splatting.utils.warp_stream import warp_stream_for_tensor
+
 _SH_DC = wp.constant(0.28209479177387814)
 MAX_SH_DEGREE = 3
 
@@ -143,11 +145,7 @@ def _launch_sh(
     """
     wp.init()
     device = wp.device_from_torch(coefficients.device)
-    stream = (
-        wp.stream_from_torch(torch.cuda.current_stream(coefficients.device))
-        if coefficients.is_cuda
-        else None
-    )
+    stream = warp_stream_for_tensor(coefficients)
     adj_inputs = []
     adj_outputs = []
     if gradients is not None:

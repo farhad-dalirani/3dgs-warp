@@ -8,6 +8,11 @@ DEFAULT_IMAGE_EXTENSIONS = frozenset(
 )
 
 
+def downscaled_image_size(width: int, height: int, downscale: int) -> tuple[int, int]:
+    """Return rounded (width, height) for a positive downscale factor."""
+    return max(1, round(width / downscale)), max(1, round(height / downscale))
+
+
 def read_image(path: str | Path) -> np.ndarray:
     """Read an image file as an RGB NumPy array.
 
