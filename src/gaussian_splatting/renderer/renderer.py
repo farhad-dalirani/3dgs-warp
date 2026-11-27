@@ -12,6 +12,7 @@ from gaussian_splatting.renderer.footprints import (
     three_sigma_splat_radii_2d,
 )
 from gaussian_splatting.renderer.projections import (
+    ProjectWorldCovariances,
     project_cached_covariances_cuda,
     project_gaussian_covariances_camera_to_pixels,
     project_gaussian_means_camera_to_pixels,
@@ -167,28 +168,27 @@ class Renderer:
         visible_covariances_w = world_covariances[global_gaussian_indices]
 
         visible_means_c = all_means_c[global_gaussian_indices]
-        if use_cached_covariances:
-            projection_covariances = visible_covariances_w
-            projection_rotation = camera.rotation
-        else:
-            projection_covariances = transform_gaussian_covariances_world_to_camera(
-                covariances_w=visible_covariances_w,
-                rotation_wc=camera.rotation,
-            )
-            projection_rotation = None
-
         # Project the surviving Gaussians into image space.
         visible_means_px, visible_depths_c = project_gaussian_means_camera_to_pixels(
             means_c=visible_means_c,
             camera=camera,
         )
-        if (
-            use_cached_covariances
-            and all_means_w.is_cuda
+        grad_enabled = torch.is_grad_enabled()
+        use_fused_projection = (
+            all_means_w.is_cuda
             and all_means_w.dtype == torch.float32
-            and not torch.is_grad_enabled()
-        ):
-            visible_covariances_px = project_cached_covariances_cuda(
+            and (
+                (grad_enabled and not camera.rotation.requires_grad)
+                or (use_cached_covariances and not grad_enabled)
+            )
+        )
+        if use_fused_projection:
+            project = (
+                ProjectWorldCovariances.apply
+                if grad_enabled
+                else project_cached_covariances_cuda
+            )
+            visible_covariances_px = project(
                 visible_covariances_w,
                 visible_means_c,
                 camera.rotation,
@@ -198,6 +198,15 @@ class Renderer:
                 self.minimum_variance_px,
             )
         else:
+            if use_cached_covariances:
+                projection_covariances = visible_covariances_w
+                projection_rotation = camera.rotation
+            else:
+                projection_covariances = transform_gaussian_covariances_world_to_camera(
+                    covariances_w=visible_covariances_w,
+                    rotation_wc=camera.rotation,
+                )
+                projection_rotation = None
             visible_covariances_px = project_gaussian_covariances_camera_to_pixels(
                 covariances_c=projection_covariances,
                 means_c=visible_means_c,

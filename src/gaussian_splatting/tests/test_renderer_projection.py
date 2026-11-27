@@ -9,6 +9,7 @@ from gaussian_splatting.renderer.footprints import (
     three_sigma_splat_radii_2d,
 )
 from gaussian_splatting.renderer.projections import (
+    ProjectWorldCovariances,
     project_cached_covariances_cuda,
     project_gaussian_covariances_camera_to_pixels,
     project_gaussian_covariances_world_to_pixels,
@@ -501,6 +502,40 @@ def test_fused_cached_covariance_projection_matches_torch() -> None:
     )
 
     torch.testing.assert_close(actual, expected)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+def test_fused_world_covariance_gradients_match_torch() -> None:
+    device = "cuda"
+    generator = torch.Generator(device=device).manual_seed(9)
+    factors = torch.randn((32, 3, 3), generator=generator, device=device)
+    covariances = (factors @ factors.mT).requires_grad_()
+    centers = torch.randn((32, 3), generator=generator, device=device) * 2
+    centers[:, 2] = centers[:, 2].abs() + 0.5
+    centers.requires_grad_()
+    rotation = torch.tensor(
+        [[0.8, 0.0, 0.6], [0.0, 1.0, 0.0], [-0.6, 0.0, 0.8]], device=device
+    )
+    focal = torch.tensor([8.0, 12.0], device=device)
+    fov = torch.tensor([0.7, 0.5], device=device)
+    upstream = torch.randn((32, 2, 2), generator=generator, device=device)
+
+    actual = ProjectWorldCovariances.apply(
+        covariances, centers, rotation, focal, fov, 1.3, 0.3
+    )
+    expected = project_gaussian_covariances_camera_to_pixels(
+        transform_gaussian_covariances_world_to_camera(covariances, rotation),
+        centers,
+        focal,
+        fov,
+        1.3,
+        0.3,
+    )
+    inputs = (covariances, centers)
+    actual_grad = torch.autograd.grad(actual, inputs, upstream)
+    expected_grad = torch.autograd.grad(expected, inputs, upstream)
+    torch.testing.assert_close(actual, expected, atol=1e-4, rtol=1e-5)
+    torch.testing.assert_close(actual_grad, expected_grad, atol=2e-4, rtol=2e-5)
 
 
 def test_rotates_world_covariance_into_camera_frame() -> None:

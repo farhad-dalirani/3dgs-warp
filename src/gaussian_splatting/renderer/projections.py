@@ -2,6 +2,7 @@ import math
 
 import torch
 import warp as wp
+from torch.autograd.function import once_differentiable
 
 from gaussian_splatting.data.camera import Camera
 
@@ -312,8 +313,8 @@ def project_gaussian_means_world_to_pixels(
     return means_c, means_px, depths_c
 
 
-@wp.kernel(enable_backward=False)
-def _project_cached_covariances_wp(
+@wp.kernel
+def _project_world_covariances_wp(
     covariances: wp.array3d[wp.float32],
     means: wp.array2d[wp.float32],
     rotation: wp.array2d[wp.float32],
@@ -409,19 +410,141 @@ def project_cached_covariances_cuda(
         same Gaussian order and on the same CUDA device as the inputs.
     """
     projected = means.new_empty((means.shape[0], 2, 2))
-    if not means.shape[0]:
-        return projected
-    wp.init()
-    inputs = [
-        wp.from_torch(tensor, requires_grad=False)
-        for tensor in (covariances, means, rotation, focal, tan_half_fov)
-    ]
-    wp.launch(
-        _project_cached_covariances_wp,
-        dim=means.shape[0],
-        inputs=[*inputs, guard_band, minimum_variance],
-        outputs=[wp.from_torch(projected, requires_grad=False)],
-        device=wp.device_from_torch(means.device),
-        stream=wp.stream_from_torch(torch.cuda.current_stream(means.device)),
+    _launch_world_covariance_projection(
+        (covariances, means, rotation, focal, tan_half_fov),
+        projected,
+        guard_band,
+        minimum_variance,
     )
     return projected
+
+
+def _launch_world_covariance_projection(
+    inputs: tuple[torch.Tensor, ...],
+    projected: torch.Tensor,
+    guard_band: float,
+    minimum_variance: float,
+    gradients: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None,
+) -> None:
+    """Launch the forward projection or its adjoint on the current stream.
+
+    Args:
+        inputs: Aligned float32 CUDA tensors in kernel argument order.
+            World covariances have shape (N, 3, 3), camera-space means have
+            shape (N, 3), rotation has shape (3, 3), and focal lengths and
+            half-field-of-view tangents each have shape (2,).
+        projected: Pixel-space covariance buffer with shape (N, 2, 2).
+            Forward fills it and the adjoint receives the saved forward buffer.
+        guard_band: Positive multiplier used to clamp the perspective Jacobian.
+        minimum_variance: Nonnegative pixel variance added to both diagonals.
+        gradients: Optional tuple of zeroed world covariance and camera-space
+            mean gradient buffers, followed by the upstream pixel-space
+            covariance gradient. Each buffer matches its primal tensor.
+    """
+    if projected.shape[0] == 0:
+        return
+    wp.init()
+    adj_inputs = []
+    adj_outputs = []
+    if gradients is not None:
+        grad_covariance, grad_means, grad_projected = gradients
+        adj_inputs = [
+            wp.from_torch(grad_covariance, requires_grad=False),
+            wp.from_torch(grad_means, requires_grad=False),
+            None,
+            None,
+            None,
+            None,
+            None,
+        ]
+        adj_outputs = [wp.from_torch(grad_projected, requires_grad=False)]
+    wp.launch(
+        _project_world_covariances_wp,
+        dim=projected.shape[0],
+        inputs=[
+            *(wp.from_torch(tensor, requires_grad=False) for tensor in inputs),
+            guard_band,
+            minimum_variance,
+        ],
+        outputs=[wp.from_torch(projected, requires_grad=False)],
+        adj_inputs=adj_inputs,
+        adj_outputs=adj_outputs,
+        device=wp.device_from_torch(projected.device),
+        stream=wp.stream_from_torch(torch.cuda.current_stream(projected.device)),
+        adjoint=gradients is not None,
+        record_tape=False,
+    )
+
+
+class ProjectWorldCovariances(torch.autograd.Function):
+    """Fused CUDA projection with first-order gradients for scene parameters.
+
+    The camera rotation and intrinsics are fixed. The autograd bridge returns
+    gradients for the world covariances and camera-space Gaussian means.
+    """
+
+    @staticmethod
+    def forward(
+        ctx,
+        covariances: torch.Tensor,
+        means: torch.Tensor,
+        rotation: torch.Tensor,
+        focal: torch.Tensor,
+        tan_half_fov: torch.Tensor,
+        guard_band: float,
+        minimum_variance: float,
+    ) -> torch.Tensor:
+        """Project world-space covariance and save the operands for backward.
+
+        Args:
+            ctx: PyTorch autograd context for saving tensors and scalar settings.
+            covariances: Float32 world-space covariances of shape (N, 3, 3).
+            means: Aligned camera-space centers with shape (N, 3) and positive
+                depth after near-plane culling.
+            rotation: Fixed world-to-camera rotation of shape (3, 3).
+            focal: Fixed focal lengths in pixels, shape (2,).
+            tan_half_fov: Fixed tangents of the half fields of view, shape (2,).
+            guard_band: Positive multiplier for the Jacobian clamping limits.
+            minimum_variance: Nonnegative pixel variance added to both diagonals.
+
+        Returns:
+            Float32 pixel-space covariances of shape (N, 2, 2), in the same
+            row order and on the same CUDA device as the inputs.
+        """
+        inputs = (covariances, means, rotation, focal, tan_half_fov)
+        projected = means.new_empty((means.shape[0], 2, 2))
+        _launch_world_covariance_projection(
+            inputs, projected, guard_band, minimum_variance
+        )
+        ctx.save_for_backward(*inputs, projected)
+        ctx.guard_band = guard_band
+        ctx.minimum_variance = minimum_variance
+        return projected
+
+    @staticmethod
+    @once_differentiable
+    def backward(ctx, grad_projected: torch.Tensor):
+        """Run Warp's adjoint for the covariance and center inputs.
+
+        Args:
+            ctx: PyTorch autograd context with saved forward tensors and settings.
+            grad_projected: Upstream pixel-space covariance gradients of
+                shape (N, 2, 2).
+
+        Returns:
+            World covariance gradients of shape (N, 3, 3), camera-space mean
+            gradients of shape (N, 3), and None for each fixed camera or
+            scalar input, in forward argument order.
+        """
+        *inputs, projected = ctx.saved_tensors
+        covariances, means, *_ = inputs
+        grad_covariance = torch.zeros_like(covariances)
+        grad_means = torch.zeros_like(means)
+        _launch_world_covariance_projection(
+            tuple(inputs),
+            projected,
+            ctx.guard_band,
+            ctx.minimum_variance,
+            (grad_covariance, grad_means, grad_projected.contiguous()),
+        )
+        return grad_covariance, grad_means, None, None, None, None, None
