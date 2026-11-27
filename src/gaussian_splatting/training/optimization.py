@@ -1,5 +1,3 @@
-"""Build the Gaussian optimizer and schedule its position learning rate."""
-
 import math
 
 import torch
@@ -68,6 +66,7 @@ def create_optimizer(
     The means group starts at the initial position learning rate scaled by
     the scene extent. The spherical harmonics DC and higher-order groups,
     opacity logits, log scales, and quaternions use their configured rates.
+    CUDA models use PyTorch's fused Adam implementation.
 
     Args:
         model: Gaussian splatting model whose parameters will be optimized.
@@ -91,4 +90,5 @@ def create_optimizer(
             for name, parameter, rate in parameter_groups
         ],
         eps=config.adam_epsilon,
+        fused=True if model.device.type == "cuda" else None,
     )

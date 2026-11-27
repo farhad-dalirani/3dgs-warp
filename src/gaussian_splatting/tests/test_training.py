@@ -151,13 +151,21 @@ def test_training_saves_latest_update_after_signal(
     saved_handler = signal.getsignal(stop_signal)
     status = main(
         [
-            "train", str(colmap_scene),
-            "--device", "cpu",
-            "--test-fraction", "0",
-            "--iterations", "8",
-            "--save-interval", "4",
-            "--output-path", str(output_path),
-            "--no-adaptive-density", "--no-progress", "--no-tensorboard",
+            "train",
+            str(colmap_scene),
+            "--device",
+            "cpu",
+            "--test-fraction",
+            "0",
+            "--iterations",
+            "8",
+            "--save-interval",
+            "4",
+            "--output-path",
+            str(output_path),
+            "--no-adaptive-density",
+            "--no-progress",
+            "--no-tensorboard",
         ]
     )
     assert status == 128 + stop_signal
@@ -173,24 +181,39 @@ def test_training_writes_tensorboard_scalars(colmap_scene: Path) -> None:
     from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
     output_path = colmap_scene / "output" / "model.pt"
-    assert main(
-        [
-            "train", str(colmap_scene),
-            "--device", "cpu",
-            "--iterations", "3",
-            "--eval-interval", "2",
-            "--log-interval", "1",
-            "--save-interval", "none",
-            "--output-path", str(output_path),
-            "--no-progress",
-        ]
-    ) == 0
+    assert (
+        main(
+            [
+                "train",
+                str(colmap_scene),
+                "--device",
+                "cpu",
+                "--iterations",
+                "3",
+                "--eval-interval",
+                "2",
+                "--log-interval",
+                "1",
+                "--save-interval",
+                "none",
+                "--output-path",
+                str(output_path),
+                "--no-progress",
+            ]
+        )
+        == 0
+    )
     (run_dir,) = (output_path.parent / "tensorboard").iterdir()
     events = EventAccumulator(str(run_dir)).Reload()
     tags = events.Tags()["scalars"]
     assert set(tags) >= {
-        "train/loss", "train/image_downscale", "test/loss", "test/psnr",
-        "learning_rate/means", "learning_rate/opacity_logits", "model/gaussians",
+        "train/loss",
+        "train/image_downscale",
+        "test/loss",
+        "test/psnr",
+        "learning_rate/means",
+        "learning_rate/opacity_logits",
+        "model/gaussians",
         "model/sh_degree",
     }
     assert [event.step for event in events.Scalars("train/loss")] == [1, 2, 3]
@@ -206,21 +229,24 @@ def test_inference_renders_held_out_colmap_view(colmap_scene: Path) -> None:
     model.save(model_path)
     output_dir = colmap_scene / "rendered"
 
-    assert main(
-        [
-            "inference",
-            str(model_path),
-            str(colmap_scene),
-            "--device",
-            "cpu",
-            "--split",
-            "test",
-            "--image-downscale",
-            "2",
-            "--output-dir",
-            str(output_dir),
-        ]
-    ) == 0
+    assert (
+        main(
+            [
+                "inference",
+                str(model_path),
+                str(colmap_scene),
+                "--device",
+                "cpu",
+                "--split",
+                "test",
+                "--image-downscale",
+                "2",
+                "--output-dir",
+                str(output_dir),
+            ]
+        )
+        == 0
+    )
     (image_id,) = dataset.test_image_ids
     (rendered_path,) = output_dir.glob("*.png")
     assert rendered_path.name == f"{image_id:06d}.png"
@@ -231,25 +257,41 @@ def test_inference_renders_held_out_colmap_view(colmap_scene: Path) -> None:
 
 
 @pytest.mark.parametrize("screen_space_pruning", [True, False])
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param(
+            "cuda",
+            marks=pytest.mark.skipif(
+                not torch.cuda.is_available(), reason="CUDA required"
+            ),
+        ),
+    ],
+)
 def test_density_control_remaps_adam_rows_and_resets_opacity(
     screen_space_pruning: bool,
+    device: str,
 ) -> None:
     """Exercise cloning, splitting, opacity and size pruning, and Adam state."""
-    means = torch.arange(18, dtype=torch.float32).reshape(6, 3)
-    scales = torch.tensor([0.005, 0.08, 0.005, 0.005, 0.15, 0.005])
-    opacities = torch.tensor([0.1, 0.1, 0.002, 0.1, 0.1, 0.007])
+    means = torch.arange(18, dtype=torch.float32, device=device).reshape(6, 3)
+    scales = torch.tensor([0.005, 0.08, 0.005, 0.005, 0.15, 0.005], device=device)
+    opacities = torch.tensor([0.1, 0.1, 0.002, 0.1, 0.1, 0.007], device=device)
     model = GaussianSplattingModel.from_parameter_state(
         {
             "means": means,
             "log_scales": scales.log()[:, None].expand(-1, 3).contiguous(),
             "opacity_logits": opacities.logit()[:, None],
-            "quaternions": torch.tensor([[1.0, 0.0, 0.0, 0.0]]).repeat(6, 1),
-            "sh_dc": torch.ones((6, 1, 3)),
-            "sh_rest": torch.zeros((6, 0, 3)),
+            "quaternions": torch.tensor([[1.0, 0.0, 0.0, 0.0]], device=device).repeat(
+                6, 1
+            ),
+            "sh_dc": torch.ones((6, 1, 3), device=device),
+            "sh_rest": torch.zeros((6, 0, 3), device=device),
         }
     )
     config = OptimizationConfig(screen_space_pruning=screen_space_pruning)
     optimizer = create_optimizer(model, config, scene_extent=1.0)
+    assert optimizer.defaults["fused"] is (True if device == "cuda" else None)
     sum(parameter.sum() for parameter in model.parameters()).backward()
     optimizer.step()
     saved_means = model.means.detach().clone()
@@ -268,7 +310,7 @@ def test_density_control_remaps_adam_rows_and_resets_opacity(
         config,
         scene_extent=1.0,
         iteration=3100,
-        generator=torch.Generator().manual_seed(0),
+        generator=torch.Generator(device=device).manual_seed(0),
     )
 
     retained_ids = [0, 5] if screen_space_pruning else [0, 3, 5]
@@ -280,7 +322,7 @@ def test_density_control_remaps_adam_rows_and_resets_opacity(
         model.means[:split_start], saved_means[retained_ids + [0]]
     )
     assert not torch.allclose(model.means[split_start:], saved_means[1].expand(2, -1))
-    expected_split_scales = scales[1] * torch.exp(torch.tensor(-config.scaling_lr))
+    expected_split_scales = scales[1] * torch.exp(scales.new_tensor(-config.scaling_lr))
     torch.testing.assert_close(
         model.scales[split_start:], expected_split_scales.expand(2, 3) / 1.6
     )
@@ -301,6 +343,12 @@ def test_density_control_remaps_adam_rows_and_resets_opacity(
     assert opacity_state["step"] == 1
     assert torch.count_nonzero(opacity_state["exp_avg"]) == 0
     assert torch.count_nonzero(opacity_state["exp_avg_sq"]) == 0
+
+    optimizer.zero_grad(set_to_none=True)
+    sum(parameter.sum() for parameter in model.parameters()).backward()
+    optimizer.step()
+    for parameter in model.parameters():
+        assert optimizer.state[parameter]["step"] == 2
 
 
 def test_dssim_uses_zero_padded_local_statistics() -> None:
