@@ -9,6 +9,7 @@ from gaussian_splatting.renderer.culling import Culling
 from gaussian_splatting.renderer.footprints import (
     invert_covariances_2d,
     largest_eigenvalues_2d,
+    three_sigma_splat_radii_2d,
 )
 from gaussian_splatting.renderer.projections import (
     project_cached_covariances_cuda,
@@ -23,6 +24,7 @@ from gaussian_splatting.renderer.sorting import (
     tile_ranges_from_sorted_ids,
 )
 from gaussian_splatting.renderer.tiling import (
+    build_tile_keys_cuda,
     prepare_splat_tile_coverage,
 )
 
@@ -226,24 +228,36 @@ class Renderer:
 
         # Calculate each splat's screen bounds and covered image tiles.
         largest_eigenvalues = largest_eigenvalues_2d(visible_covariances_px)
-        radii_px, _, covered_tiles = prepare_splat_tile_coverage(
-            means_px=visible_means_px,
-            largest_eigenvalues=largest_eigenvalues,
-            image_width=camera.width,
-            image_height=camera.height,
-            tile_size=self.tile_size,
-            valid_splats=valid_splats,
-        )
-
         tile_count_x, tile_count_y = camera.tile_grid_size(self.tile_size)
-        tile_x, tile_y = covered_tiles.coordinates.unbind(dim=1)
-        tile_ids = tile_y * tile_count_x + tile_x
-
-        # Tile coverage already identifies each overlap by its projected row.
-        _sort_order = sort_overlaps_by_tile_and_depth(
-            tile_ids, covered_tiles.splat_indices, visible_depths_c
-        )
-        _sorted_tile_ids = tile_ids[_sort_order]
+        if valid_splats is not None and visible_means_px.is_cuda:
+            radii_px = three_sigma_splat_radii_2d(largest_eigenvalues)
+            keys, projected_rows = build_tile_keys_cuda(
+                visible_means_px,
+                radii_px,
+                visible_depths_c,
+                valid_splats,
+                tile_count_x,
+                tile_count_y,
+                self.tile_size,
+            )
+            _sort_order = torch.argsort(keys)
+            _sorted_tile_ids = keys[_sort_order] >> 32
+        else:
+            radii_px, _, covered_tiles = prepare_splat_tile_coverage(
+                means_px=visible_means_px,
+                largest_eigenvalues=largest_eigenvalues,
+                image_width=camera.width,
+                image_height=camera.height,
+                tile_size=self.tile_size,
+                valid_splats=valid_splats,
+            )
+            tile_x, tile_y = covered_tiles.coordinates.unbind(dim=1)
+            tile_ids = tile_y * tile_count_x + tile_x
+            projected_rows = covered_tiles.splat_indices
+            _sort_order = sort_overlaps_by_tile_and_depth(
+                tile_ids, projected_rows, visible_depths_c
+            )
+            _sorted_tile_ids = tile_ids[_sort_order]
 
         # Store each tile's half-open range into the sorted Gaussian-ID array.
         _tile_ranges = tile_ranges_from_sorted_ids(
@@ -254,7 +268,7 @@ class Renderer:
 
         # Compact to one attribute row per Gaussian with tile coverage.
         contributing_rows, overlap_rows = torch.unique_consecutive(
-            covered_tiles.splat_indices, return_inverse=True
+            projected_rows, return_inverse=True
         )
         contributing_ids = global_gaussian_indices[contributing_rows]
         view_directions_w = all_means_w[contributing_ids] - camera.camera_center

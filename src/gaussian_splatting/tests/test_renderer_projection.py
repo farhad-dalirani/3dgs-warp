@@ -18,6 +18,7 @@ from gaussian_splatting.renderer.projections import (
     transform_gaussian_means_world_to_camera,
 )
 from gaussian_splatting.renderer.tiling import (
+    build_tile_keys_cuda,
     gaussian_indices_by_tile,
     prepare_splat_tile_coverage,
     splat_tile_coordinates,
@@ -186,6 +187,29 @@ def test_tile_coverage_skips_invalid_splats_without_renumbering() -> None:
     torch.testing.assert_close(coverage.counts, torch.tensor([1, 0, 1]))
     torch.testing.assert_close(coverage.splat_indices, torch.tensor([0, 2]))
     torch.testing.assert_close(coverage.coordinates, torch.tensor([[0, 0], [1, 0]]))
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+def test_direct_tile_keys_match_pytorch_overlap_order() -> None:
+    means = torch.tensor(
+        [[15.0, 15.0], [15.0, 15.0], [-3.0, 12.0], [99.0, 2.0], [8.0, 8.0]],
+        device="cuda",
+    )
+    eigenvalues = torch.tensor([1.0, 1.0, 1.0, 1.0, float("nan")], device="cuda")
+    depths = torch.tensor([2.0, 2.0, 1.0, 3.0, 1.0], device="cuda")
+    valid = torch.tensor([True, True, True, True, False], device="cuda")
+    radii, _, coverage = prepare_splat_tile_coverage(
+        means, eigenvalues, 31, 23, valid_splats=valid
+    )
+    x, y = coverage.coordinates.unbind(dim=1)
+    expected_keys = ((y * 2 + x) << 32) | depths[coverage.splat_indices].view(
+        torch.int32
+    ).long()
+
+    keys, rows = build_tile_keys_cuda(means, radii, depths, valid, 2, 2, 16)
+
+    torch.testing.assert_close(keys, expected_keys)
+    torch.testing.assert_close(rows, coverage.splat_indices)
 
 
 def test_splat_tile_coordinates_clips_coverage_to_image_tiles() -> None:

@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 import torch
+import warp as wp
 
 from gaussian_splatting.renderer.footprints import (
     splat_bounding_boxes,
@@ -145,6 +146,177 @@ def prepare_splat_tile_coverage(
         valid_splats=valid_splats,
     )
     return three_sigma_radii, bounding_boxes, covered_tiles
+
+
+@wp.kernel(enable_backward=False)
+def _count_tile_overlaps_wp(
+    means: wp.array2d[wp.float32],
+    radii: wp.array[wp.float32],
+    valid: wp.array[wp.bool],
+    cols: int,
+    rows: int,
+    tile_size: int,
+    rectangles: wp.array2d[wp.int32],
+    counts: wp.array[wp.int64],
+):
+    """Count tile overlaps for one projected Gaussian per thread.
+
+    Args:
+        means: Float32 pixel centers with shape (N, 2).
+        radii: Float32 three-sigma radii in pixels with shape (N,).
+        valid: Boolean covariance validity mask with shape (N,).
+        cols: Number of tile columns in the image grid.
+        rows: Number of tile rows in the image grid.
+        tile_size: Square tile edge in pixels.
+        rectangles: Writable int32 tensor of shape (N, 4) storing inclusive
+            (left, top, right, bottom) tile bounds. Only rows with overlaps
+            are written.
+        counts: Writable int64 tensor of shape (N,). Invalid and fully
+            off-screen Gaussians receive a zero count.
+    """
+    index = wp.tid()
+    counts[index] = wp.int64(0)
+    if not valid[index]:
+        return
+    x = means[index, 0]
+    y = means[index, 1]
+    radius = radii[index]
+    size = float(tile_size)
+    left = int(wp.clamp(wp.floor((x - radius) / size), 0.0, float(cols)))
+    right = int(wp.clamp(wp.floor((x + radius) / size), -1.0, float(cols - 1)))
+    top = int(wp.clamp(wp.floor((y - radius) / size), 0.0, float(rows)))
+    bottom = int(wp.clamp(wp.floor((y + radius) / size), -1.0, float(rows - 1)))
+    if left <= right and top <= bottom:
+        rectangles[index, 0] = left
+        rectangles[index, 1] = top
+        rectangles[index, 2] = right
+        rectangles[index, 3] = bottom
+        counts[index] = wp.int64(right - left + 1) * wp.int64(bottom - top + 1)
+
+
+@wp.kernel(enable_backward=False)
+def _write_tile_keys_wp(
+    rectangles: wp.array2d[wp.int32],
+    offsets: wp.array[wp.int64],
+    counts: wp.array[wp.int64],
+    depth_bits: wp.array[wp.int32],
+    cols: int,
+    keys: wp.array[wp.int64],
+    projected_rows: wp.array[wp.int64],
+):
+    """Write packed keys and projected row IDs for each Gaussian's overlaps.
+
+    Each thread writes its Gaussian's contiguous span in row-major tile
+    order. The high 32 bits of each key encode the tile ID and the low
+    32 bits encode the positive float32 camera depth.
+
+    Args:
+        rectangles: Inclusive int32 tile bounds with shape (N, 4).
+        offsets: Inclusive prefix sum of overlap counts, int64 of shape (N,).
+        counts: Per-Gaussian overlap counts, int64 of shape (N,).
+        depth_bits: Camera depths reinterpreted as int32, with shape (N,).
+        cols: Number of tile columns, used to linearize tile coordinates.
+        keys: Writable int64 tensor of shape (M,) for packed tile/depth keys.
+        projected_rows: Writable int64 tensor of shape (M,) for the projected
+            Gaussian row corresponding to each key.
+    """
+    index = wp.tid()
+    count = counts[index]
+    if count == wp.int64(0):
+        return
+    offset = offsets[index] - count
+    depth = wp.int64(depth_bits[index]) & wp.int64(0xFFFFFFFF)
+    for y in range(rectangles[index, 1], rectangles[index, 3] + 1):
+        for x in range(rectangles[index, 0], rectangles[index, 2] + 1):
+            tile_id = wp.int64(y * cols + x)
+            keys[offset] = (tile_id << wp.int64(32)) | depth
+            projected_rows[offset] = wp.int64(index)
+            offset += wp.int64(1)
+
+
+def build_tile_keys_cuda(
+    means: torch.Tensor,
+    radii: torch.Tensor,
+    depths: torch.Tensor,
+    valid: torch.Tensor,
+    tile_count_x: int,
+    tile_count_y: int,
+    tile_size: int,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Emit sort keys and projected row IDs for aligned CUDA inference tensors.
+
+    Count overlaps, then use an inclusive prefix sum to place each Gaussian's
+    output. The final offset is read on the host to allocate exact-size
+    buffers. Both Warp kernels run on the current PyTorch CUDA stream.
+
+    Args:
+        means: Float32 pixel centers with shape (N, 2).
+        radii: Float32 three-sigma radii in pixels with shape (N,).
+        depths: Positive float32 camera-space depths with shape (N,).
+        valid: Boolean covariance validity mask with shape (N,).
+        tile_count_x: Number of tile columns in the image grid.
+        tile_count_y: Number of tile rows in the image grid.
+        tile_size: Square tile edge in pixels.
+
+    Returns:
+        A pair of int64 tensors of shape (M,) containing packed tile/depth
+        keys and projected Gaussian row IDs. Entries follow the PyTorch
+        coverage order: Gaussian row first, then row-major tile order.
+        Invalid and fully off-screen Gaussians produce no entries.
+
+    Note:
+        The caller supplies aligned tensors on the same CUDA device and a
+        tile grid whose linear IDs fit in 31 bits. This path is forward-only.
+    """
+    count = means.shape[0]
+    if count == 0:
+        empty = means.new_empty((0,), dtype=torch.int64)
+        return empty, empty
+
+    wp.init()
+    device = wp.device_from_torch(means.device)
+    stream = wp.stream_from_torch(torch.cuda.current_stream(means.device))
+    rectangles = means.new_empty((count, 4), dtype=torch.int32)
+    counts = means.new_empty((count,), dtype=torch.int64)
+    warp_rectangles = wp.from_torch(rectangles, requires_grad=False)
+    warp_counts = wp.from_torch(counts, requires_grad=False)
+    wp.launch(
+        _count_tile_overlaps_wp,
+        dim=count,
+        inputs=[
+            wp.from_torch(means, requires_grad=False),
+            wp.from_torch(radii, requires_grad=False),
+            wp.from_torch(valid, requires_grad=False),
+            tile_count_x,
+            tile_count_y,
+            tile_size,
+        ],
+        outputs=[warp_rectangles, warp_counts],
+        device=device,
+        stream=stream,
+    )
+
+    offsets = counts.cumsum(0)
+    # Read the final offset once to allocate the exact overlap buffer size.
+    overlap_count = int(offsets[-1].item())
+    keys = means.new_empty((overlap_count,), dtype=torch.int64)
+    projected_rows = torch.empty_like(keys)
+    if overlap_count:
+        wp.launch(
+            _write_tile_keys_wp,
+            dim=count,
+            inputs=[
+                warp_rectangles,
+                wp.from_torch(offsets),
+                warp_counts,
+                wp.from_torch(depths.view(torch.int32), requires_grad=False),
+                tile_count_x,
+            ],
+            outputs=[wp.from_torch(keys), wp.from_torch(projected_rows)],
+            device=device,
+            stream=stream,
+        )
+    return keys, projected_rows
 
 
 def gaussian_indices_by_tile(
