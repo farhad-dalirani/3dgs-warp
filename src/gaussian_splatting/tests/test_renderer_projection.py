@@ -174,6 +174,20 @@ def test_splat_tile_coordinates_supports_variable_and_empty_coverage() -> None:
     assert covered_tiles.coordinates[covered_tiles.splat_indices == 2].shape == (0, 2)
 
 
+def test_tile_coverage_skips_invalid_splats_without_renumbering() -> None:
+    _, _, coverage = prepare_splat_tile_coverage(
+        means_px=torch.tensor([[8.0, 8.0], [8.0, 8.0], [24.0, 8.0]]),
+        largest_eigenvalues=torch.tensor([1.0, float("nan"), 1.0]),
+        image_width=32,
+        image_height=16,
+        valid_splats=torch.tensor([True, False, True]),
+    )
+
+    torch.testing.assert_close(coverage.counts, torch.tensor([1, 0, 1]))
+    torch.testing.assert_close(coverage.splat_indices, torch.tensor([0, 2]))
+    torch.testing.assert_close(coverage.coordinates, torch.tensor([[0, 0], [1, 0]]))
+
+
 def test_splat_tile_coordinates_clips_coverage_to_image_tiles() -> None:
     bounding_boxes = torch.tensor(
         [[[-5.0, -5.0], [20.0, -5.0], [-5.0, 20.0], [20.0, 20.0]]]

@@ -207,22 +207,22 @@ class Renderer:
                 rotation_wc=projection_rotation,
             )
 
-        # Remove singular covariances while keeping all projected rows aligned.
-        valid_covariance_mask = self.culling.invertible_covariance_mask(
-            visible_covariances_px
-        )
-        (
-            global_gaussian_indices,
-            visible_means_px,
-            visible_depths_c,
-            visible_covariances_px,
-        ) = select_aligned(
-            valid_covariance_mask,
-            global_gaussian_indices,
-            visible_means_px,
-            visible_depths_c,
-            visible_covariances_px,
-        )
+        valid_splats = self.culling.invertible_covariance_mask(visible_covariances_px)
+        if collect_stats or torch.is_grad_enabled():
+            # Keep discarded rows out of the training graph and screen statistics.
+            (
+                global_gaussian_indices,
+                visible_means_px,
+                visible_depths_c,
+                visible_covariances_px,
+            ) = select_aligned(
+                valid_splats,
+                global_gaussian_indices,
+                visible_means_px,
+                visible_depths_c,
+                visible_covariances_px,
+            )
+            valid_splats = None
 
         # Calculate each splat's screen bounds and covered image tiles.
         largest_eigenvalues = largest_eigenvalues_2d(visible_covariances_px)
@@ -232,6 +232,7 @@ class Renderer:
             image_width=camera.width,
             image_height=camera.height,
             tile_size=self.tile_size,
+            valid_splats=valid_splats,
         )
 
         tile_count_x, tile_count_y = camera.tile_grid_size(self.tile_size)

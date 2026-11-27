@@ -28,6 +28,8 @@ def splat_tile_coordinates(
     image_width: int,
     image_height: int,
     tile_size: int = 16,
+    *,
+    valid_splats: torch.Tensor | None = None,
 ) -> TileCoverage:
     """Find the image tiles overlapped by each splat bounding box.
 
@@ -43,6 +45,8 @@ def splat_tile_coordinates(
         image_width: Image width in pixels.
         image_height: Image height in pixels.
         tile_size: Width and height of each square tile in pixels.
+        valid_splats: Optional boolean mask of shape (N,). False rows have
+            zero tile overlaps and retain their original row indices.
 
     Returns:
         Flat TileCoverage tensors on the same device as bounding_boxes.
@@ -73,8 +77,15 @@ def splat_tile_coordinates(
     )
     extents = (maximum_bounds - minimum_bounds + 1).clamp_min(0)
     counts = extents[:, 0] * extents[:, 1]
-    # Variable-size output is allocated by PyTorch without reading counts into
-    # Python. CUDA repeat_interleave may internally synchronize for allocation.
+    if valid_splats is not None:
+        if (
+            valid_splats.shape != counts.shape
+            or valid_splats.dtype != torch.bool
+            or valid_splats.device != counts.device
+        ):
+            raise ValueError("valid_splats must be a boolean mask on the same device")
+        counts.masked_fill_(~valid_splats, 0)
+
     splat_ids = torch.repeat_interleave(
         torch.arange(counts.shape[0], device=bounding_boxes.device), counts
     )
@@ -97,6 +108,8 @@ def prepare_splat_tile_coverage(
     image_width: int,
     image_height: int,
     tile_size: int = 16,
+    *,
+    valid_splats: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, TileCoverage]:
     """Prepare the screen-space footprint and tile coverage of each splat.
 
@@ -108,6 +121,8 @@ def prepare_splat_tile_coverage(
         image_width: Image width in pixels.
         image_height: Image height in pixels.
         tile_size: Width and height of each square tile in pixels.
+        valid_splats: Optional boolean mask of shape (N,). False rows have
+            zero tile overlaps and retain their original row indices.
 
     Returns:
         A tuple containing the integer-valued three-sigma radii with shape
@@ -127,6 +142,7 @@ def prepare_splat_tile_coverage(
         image_width=image_width,
         image_height=image_height,
         tile_size=tile_size,
+        valid_splats=valid_splats,
     )
     return three_sigma_radii, bounding_boxes, covered_tiles
 
