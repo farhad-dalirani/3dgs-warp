@@ -1,6 +1,7 @@
 import pytest
 import torch
 
+from gaussian_splatting.renderer.tiling import alpha_relevant_tile_overlaps_cuda
 from gaussian_splatting.utils.tiles import (
     tile_coordinates_to_id,
     tile_grid_size,
@@ -97,3 +98,24 @@ def test_tile_helpers_reject_non_positive_grid_dimensions(
 ) -> None:
     with pytest.raises(ValueError, match="greater than zero"):
         tile_coordinates_to_id(0, 0, tile_count_x, tile_count_y)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+def test_alpha_tile_cutoff_keeps_contributing_overlaps() -> None:
+    """Check rotated conics, partial tiles, and opacity at the cutoff."""
+    means = torch.tensor(
+        [[4.0, 3.0], [0.0, 0.0], [4.0, 3.0], [0.0, 0.0]], device="cuda"
+    )
+    conics = torch.tensor([[1.0, 0.9, 1.0]] * 3 + [[1.0, 0.0, 1.0]], device="cuda")
+    cutoff = 0.125
+    opacities = torch.tensor([0.5, 0.5, cutoff / 2, cutoff], device="cuda")
+    # A diagonal off-center contribution reaches tile 0, the center lies
+    # in tile 1, and tile 3 is a single pixel remote from the center.
+    tile_ids = torch.tensor([0, 1, 3, 1, 0], device="cuda")
+    rows = torch.tensor([0, 0, 1, 2, 3], device="cuda")
+
+    keep = alpha_relevant_tile_overlaps_cuda(
+        means, conics, opacities, tile_ids, rows, 5, 5, 4, cutoff
+    )
+
+    assert keep.tolist() == [True, True, False, False, True]

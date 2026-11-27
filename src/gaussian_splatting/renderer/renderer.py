@@ -25,6 +25,7 @@ from gaussian_splatting.renderer.sorting import (
     tile_ranges_from_sorted_ids,
 )
 from gaussian_splatting.renderer.tiling import (
+    alpha_relevant_tile_overlaps_cuda,
     build_tile_keys_cuda,
     prepare_splat_tile_coverage,
 )
@@ -238,6 +239,8 @@ class Renderer:
         # Calculate each splat's screen bounds and covered image tiles.
         largest_eigenvalues = largest_eigenvalues_2d(visible_covariances_px)
         tile_count_x, tile_count_y = camera.tile_grid_size(self.tile_size)
+        stats_rows = None
+        opacities = gaussian_model.opacities
         if valid_splats is not None and visible_means_px.is_cuda:
             radii_px = three_sigma_splat_radii_2d(largest_eigenvalues)
             keys, projected_rows = build_tile_keys_cuda(
@@ -263,6 +266,26 @@ class Renderer:
             tile_x, tile_y = covered_tiles.coordinates.unbind(dim=1)
             tile_ids = tile_y * tile_count_x + tile_x
             projected_rows = covered_tiles.splat_indices
+            if visible_means_px.is_cuda and self.minimum_alpha > 0.0:
+                if collect_stats:
+                    # Preserve the original visibility observations for density control.
+                    stats_rows = torch.nonzero(covered_tiles.counts, as_tuple=True)[0]
+                with torch.no_grad():
+                    keep = alpha_relevant_tile_overlaps_cuda(
+                        visible_means_px,
+                        invert_covariances_2d(
+                            visible_covariances_px, validate_values=False
+                        ),
+                        opacities[global_gaussian_indices],
+                        tile_ids,
+                        projected_rows,
+                        camera.width,
+                        camera.height,
+                        self.tile_size,
+                        self.minimum_alpha,
+                    ).nonzero(as_tuple=True)[0]
+                    tile_ids = tile_ids[keep]
+                    projected_rows = projected_rows[keep]
             _sort_order = sort_overlaps_by_tile_and_depth(
                 tile_ids, projected_rows, visible_depths_c
             )
@@ -290,11 +313,13 @@ class Renderer:
         if collect_stats:
             if visible_means_px.requires_grad:
                 visible_means_px.retain_grad()
+            if stats_rows is None:
+                stats_rows = contributing_rows
             stats = ScreenSpaceStats(
                 visible_means_px,
-                contributing_rows,
-                contributing_ids,
-                radii_px.detach()[contributing_rows],
+                stats_rows,
+                global_gaussian_indices[stats_rows],
+                radii_px.detach()[stats_rows],
             )
 
         image = self.rasterizer(
@@ -304,7 +329,7 @@ class Renderer:
             sorted_means_px=visible_means_px[contributing_rows],
             sorted_covariances_px=visible_covariances_px[contributing_rows],
             sorted_colors=contributing_colors,
-            sorted_opacities=gaussian_model.opacities[contributing_ids],
+            sorted_opacities=opacities[contributing_ids],
             overlap_ids=overlap_rows[_sort_order].to(torch.int32),
         )
         return image, stats
