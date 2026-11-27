@@ -533,6 +533,7 @@ def rasterizer_backward_wp(
     last_contributor: wp.array2d[wp.int32],
     tile_size: int,
     tile_cols: int,
+    tile_major: bool,
     minimum_alpha: float,
     maximum_alpha: float,
     grad_means: wp.array2d[wp.float32],
@@ -558,6 +559,8 @@ def rasterizer_backward_wp(
             within each pixel's tile range, with 0 for no contribution.
         tile_size: Width and height of each square image tile in pixels.
         tile_cols: Number of tile columns, including any partial edge tile.
+        tile_major: Interpret launch coordinates as (tile ID, pixel in tile)
+            on CUDA. On CPU, launch coordinates are (image row, image column).
         minimum_alpha: Smallest alpha accepted during the forward pass.
         maximum_alpha: Upper bound applied to alpha during the forward pass.
         grad_means: Zero-initialized float32 output shaped like means.
@@ -566,15 +569,24 @@ def rasterizer_backward_wp(
         grad_opacities: Zero-initialized float32 output shaped like opacities.
 
     Note:
-        Launch over (H, W) with one thread per pixel. Threads atomically
-        accumulate into the four gradient buffers by sorted overlap row.
+        Each thread handles one pixel. CUDA groups pixels from the same tile
+        together so nearby threads traverse the same Gaussian list. Threads
+        atomically accumulate into the gradient buffers by Gaussian row.
     """
-    y, x = wp.tid()
+    row, column = wp.tid()
+    if tile_major:
+        tile = row
+        y = (tile // tile_cols) * tile_size + column // tile_size
+        x = (tile % tile_cols) * tile_size + column % tile_size
+        if y >= grad_canvas.shape[1] or x >= grad_canvas.shape[2]:
+            return
+    else:
+        y = row
+        x = column
+        tile = (y // tile_size) * tile_cols + x // tile_size
     count = last_contributor[y, x]
     if count == 0:
         return
-
-    tile = (y // tile_size) * tile_cols + x // tile_size
     start = int(tile_ranges[tile, 0])
     end = start + count
     pixel = wp.vec2(float(x), float(y))
@@ -727,10 +739,17 @@ def rasterize_warp_backward(
     inputs = [wp.from_torch(t.contiguous(), requires_grad=False) for t in tensors]
     outputs = [wp.from_torch(t, requires_grad=False) for t in gradients]
     stream = warp_stream_for_tensor(means)
+    tile_major = means.is_cuda
+    tile_rows = (height + tile_size - 1) // tile_size
+    launch_shape = (
+        (tile_rows * tile_cols, tile_size**2) if tile_major else (height, width)
+    )
     wp.launch(
         rasterizer_backward_wp,
-        dim=(height, width),
-        inputs=[*inputs, tile_size, tile_cols, minimum_alpha, maximum_alpha],
+        dim=launch_shape,
+        inputs=[
+            *inputs, tile_size, tile_cols, tile_major, minimum_alpha, maximum_alpha
+        ],
         outputs=outputs,
         device=wp.device_from_torch(means.device),
         stream=stream,
