@@ -12,6 +12,7 @@ from gaussian_splatting.renderer.footprints import (
     three_sigma_splat_radii_2d,
 )
 from gaussian_splatting.renderer.projections import (
+    BuildAndProjectCovariances,
     ProjectWorldCovariances,
     project_cached_covariances_cuda,
     project_gaussian_covariances_camera_to_pixels,
@@ -163,18 +164,6 @@ class Renderer:
             means_c=all_means_c, validate_values=validate_values
         )
         grad_enabled = torch.is_grad_enabled()
-        if world_covariances is None and all_means_w.is_cuda and grad_enabled:
-            visible_covariances_w = gaussian_model.compute_covariances_w(
-                validate_values=False,
-                gaussian_indices=global_gaussian_indices,
-            )
-        else:
-            if world_covariances is None:
-                world_covariances = gaussian_model.compute_covariances_w(
-                    validate_values=validate_values
-                )
-            visible_covariances_w = world_covariances[global_gaussian_indices]
-
         visible_means_c = all_means_c[global_gaussian_indices]
         # Project the surviving Gaussians into image space.
         visible_means_px, visible_depths_c = project_gaussian_means_camera_to_pixels(
@@ -189,14 +178,11 @@ class Renderer:
                 or (use_cached_covariances and not grad_enabled)
             )
         )
-        if use_fused_projection:
-            project = (
-                ProjectWorldCovariances.apply
-                if grad_enabled
-                else project_cached_covariances_cuda
-            )
-            visible_covariances_px = project(
-                visible_covariances_w,
+        if use_fused_projection and grad_enabled and not use_cached_covariances:
+            visible_covariances_px = BuildAndProjectCovariances.apply(
+                gaussian_model.log_scales,
+                gaussian_model.quaternions,
+                global_gaussian_indices,
                 visible_means_c,
                 camera.rotation,
                 camera.focal_length,
@@ -205,28 +191,59 @@ class Renderer:
                 self.minimum_variance_px,
             )
         else:
-            if use_cached_covariances:
-                projection_covariances = visible_covariances_w
-                projection_rotation = camera.rotation
-            else:
-                projection_covariances = transform_gaussian_covariances_world_to_camera(
-                    covariances_w=visible_covariances_w,
-                    rotation_wc=camera.rotation,
+            if world_covariances is None and all_means_w.is_cuda and grad_enabled:
+                visible_covariances_w = gaussian_model.compute_covariances_w(
+                    validate_values=False,
+                    gaussian_indices=global_gaussian_indices,
                 )
-                projection_rotation = None
-            visible_covariances_px = project_gaussian_covariances_camera_to_pixels(
-                covariances_c=projection_covariances,
-                means_c=visible_means_c,
-                focal_lengths_px=camera.focal_length,
-                tan_half_fov=camera.tan_half_fov,
-                guard_band_factor=self.guard_band_factor,
-                minimum_variance_px=self.minimum_variance_px,
-                validate_values=validate_values,
-                rotation_wc=projection_rotation,
-            )
+            else:
+                if world_covariances is None:
+                    world_covariances = gaussian_model.compute_covariances_w(
+                        validate_values=validate_values
+                    )
+                visible_covariances_w = world_covariances[global_gaussian_indices]
+
+            if use_fused_projection:
+                project = (
+                    ProjectWorldCovariances.apply
+                    if grad_enabled
+                    else project_cached_covariances_cuda
+                )
+                visible_covariances_px = project(
+                    visible_covariances_w,
+                    visible_means_c,
+                    camera.rotation,
+                    camera.focal_length,
+                    camera.tan_half_fov,
+                    self.guard_band_factor,
+                    self.minimum_variance_px,
+                )
+            else:
+                if use_cached_covariances:
+                    projection_covariances = visible_covariances_w
+                    projection_rotation = camera.rotation
+                else:
+                    projection_covariances = (
+                        transform_gaussian_covariances_world_to_camera(
+                            covariances_w=visible_covariances_w,
+                            rotation_wc=camera.rotation,
+                        )
+                    )
+                    projection_rotation = None
+                visible_covariances_px = project_gaussian_covariances_camera_to_pixels(
+                    covariances_c=projection_covariances,
+                    means_c=visible_means_c,
+                    focal_lengths_px=camera.focal_length,
+                    tan_half_fov=camera.tan_half_fov,
+                    guard_band_factor=self.guard_band_factor,
+                    minimum_variance_px=self.minimum_variance_px,
+                    validate_values=validate_values,
+                    rotation_wc=projection_rotation,
+                )
 
         valid_splats = self.culling.invertible_covariance_mask(visible_covariances_px)
-        if collect_stats or torch.is_grad_enabled():
+        training_path = collect_stats or grad_enabled
+        if training_path and not visible_means_px.is_cuda:
             # Keep discarded rows out of the training graph and screen statistics.
             (
                 global_gaussian_indices,
@@ -247,7 +264,7 @@ class Renderer:
         tile_count_x, tile_count_y = camera.tile_grid_size(self.tile_size)
         stats_rows = None
         opacities = gaussian_model.opacities
-        if valid_splats is not None and visible_means_px.is_cuda:
+        if not training_path and visible_means_px.is_cuda:
             radii_px = three_sigma_splat_radii_2d(largest_eigenvalues)
             keys, projected_rows = build_tile_keys_cuda(
                 visible_means_px,

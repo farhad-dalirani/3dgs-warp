@@ -5,6 +5,7 @@ import warp as wp
 from torch.autograd.function import once_differentiable
 
 from gaussian_splatting.data.camera import Camera
+from gaussian_splatting.model.covariance import build_world_covariance_wp
 from gaussian_splatting.utils.warp_stream import warp_stream_for_tensor
 
 
@@ -314,6 +315,37 @@ def project_gaussian_means_world_to_pixels(
     return means_c, means_px, depths_c
 
 
+@wp.func
+def _world_projection_rows(
+    index: int,
+    means: wp.array2d[wp.float32],
+    rotation: wp.array2d[wp.float32],
+    focal: wp.array[wp.float32],
+    tan_half_fov: wp.array[wp.float32],
+    guard_band: float,
+):
+    """Return the two rows of the clamped pixel Jacobian times camera rotation."""
+    x = means[index, 0]
+    y = means[index, 1]
+    z = means[index, 2]
+    fx = focal[0]
+    fy = focal[1]
+    lim_x = guard_band * tan_half_fov[0]
+    lim_y = guard_band * tan_half_fov[1]
+    x_for_j = wp.clamp(x / z, -lim_x, lim_x) * z
+    y_for_j = wp.clamp(y / z, -lim_y, lim_y) * z
+    row0 = wp.vec3()
+    row1 = wp.vec3()
+    for axis in range(3):
+        row0[axis] = (fx / z) * rotation[0, axis] - (fx * x_for_j / (z * z)) * rotation[
+            2, axis
+        ]
+        row1[axis] = (fy / z) * rotation[1, axis] - (fy * y_for_j / (z * z)) * rotation[
+            2, axis
+        ]
+    return row0, row1
+
+
 @wp.kernel
 def _project_world_covariances_wp(
     covariances: wp.array3d[wp.float32],
@@ -343,24 +375,9 @@ def _project_world_covariances_wp(
         projected: Writable output of shape (N, 2, 2), in pixel units squared.
     """
     index = wp.tid()
-    x = means[index, 0]
-    y = means[index, 1]
-    z = means[index, 2]
-    fx = focal[0]
-    fy = focal[1]
-    lim_x = guard_band * tan_half_fov[0]
-    lim_y = guard_band * tan_half_fov[1]
-    x_for_j = wp.clamp(x / z, -lim_x, lim_x) * z
-    y_for_j = wp.clamp(y / z, -lim_y, lim_y) * z
-    row0 = wp.vec3()
-    row1 = wp.vec3()
-    for axis in range(3):
-        row0[axis] = (fx / z) * rotation[0, axis] - (
-            fx * x_for_j / (z * z)
-        ) * rotation[2, axis]
-        row1[axis] = (fy / z) * rotation[1, axis] - (
-            fy * y_for_j / (z * z)
-        ) * rotation[2, axis]
+    row0, row1 = _world_projection_rows(
+        index, means, rotation, focal, tan_half_fov, guard_band
+    )
 
     row0_cov = wp.vec3()
     row1_cov = wp.vec3()
@@ -548,3 +565,133 @@ class ProjectWorldCovariances(torch.autograd.Function):
             (grad_covariance, grad_means, grad_projected.contiguous()),
         )
         return grad_covariance, grad_means, None, None, None, None, None
+
+
+@wp.kernel
+def _build_and_project_covariances_wp(
+    logs: wp.array(dtype=wp.vec3),
+    quats: wp.array(dtype=wp.vec4),
+    indices: wp.array(dtype=wp.int64),
+    means: wp.array2d[wp.float32],
+    rotation: wp.array2d[wp.float32],
+    focal: wp.array[wp.float32],
+    tan_half_fov: wp.array[wp.float32],
+    guard_band: float,
+    minimum_variance: float,
+    projected: wp.array3d[wp.float32],
+):
+    """Build and project one selected covariance in thread-local storage."""
+    index = wp.tid()
+    row = indices[index]
+    covariance = build_world_covariance_wp(logs[row], quats[row])
+    row0, row1 = _world_projection_rows(
+        index, means, rotation, focal, tan_half_fov, guard_band
+    )
+
+    row0_cov = wp.vec3()
+    row1_cov = wp.vec3()
+    for axis in range(3):
+        column = wp.vec3(
+            covariance[0, axis],
+            covariance[1, axis],
+            covariance[2, axis],
+        )
+        row0_cov[axis] = wp.dot(row0, column)
+        row1_cov[axis] = wp.dot(row1, column)
+    projected[index, 0, 0] = wp.dot(row0_cov, row0) + minimum_variance
+    projected[index, 0, 1] = wp.dot(row0_cov, row1)
+    projected[index, 1, 0] = wp.dot(row1_cov, row0)
+    projected[index, 1, 1] = wp.dot(row1_cov, row1) + minimum_variance
+
+
+def _launch_covariance_build_and_projection(
+    arrays: tuple[torch.Tensor, ...],
+    output: torch.Tensor,
+    settings: tuple[float, float],
+    gradients: tuple[torch.Tensor, ...] | None = None,
+) -> None:
+    """Launch the fused CUDA kernel or its adjoint on the current PyTorch stream.
+
+    In adjoint mode, gradients holds the zeroed scale, quaternion, and
+    center buffers followed by the upstream pixel covariance gradient.
+    """
+    if output.shape[0] == 0:
+        return
+    wp.init()
+    dtypes = (wp.vec3, wp.vec4, None, None, None, None, None)
+    inputs = [
+        wp.from_torch(t, dtype=d, requires_grad=False)
+        for t, d in zip(arrays, dtypes, strict=True)
+    ]
+    adj_in, adj_out = [], []
+    if gradients is not None:
+        log_grad, quat_grad, means_grad, upstream = gradients
+        adj_in = [
+            wp.from_torch(log_grad, dtype=wp.vec3, requires_grad=False),
+            wp.from_torch(quat_grad, dtype=wp.vec4, requires_grad=False),
+            None,
+            wp.from_torch(means_grad, requires_grad=False),
+            None,
+            None,
+            None,
+            None,
+            None,
+        ]
+        adj_out = [wp.from_torch(upstream, requires_grad=False)]
+    wp.launch(
+        _build_and_project_covariances_wp,
+        dim=output.shape[0],
+        inputs=[*inputs, *settings],
+        outputs=[wp.from_torch(output, requires_grad=False)],
+        adj_inputs=adj_in,
+        adj_outputs=adj_out,
+        adjoint=gradients is not None,
+        device=wp.device_from_torch(output.device),
+        stream=warp_stream_for_tensor(output),
+        record_tape=False,
+    )
+
+
+class BuildAndProjectCovariances(torch.autograd.Function):
+    """Build and project selected CUDA covariances with first-order gradients."""
+
+    @staticmethod
+    def forward(
+        ctx,
+        logs: torch.Tensor,
+        quats: torch.Tensor,
+        indices: torch.Tensor,
+        means: torch.Tensor,
+        rotation: torch.Tensor,
+        focal: torch.Tensor,
+        tan_half_fov: torch.Tensor,
+        guard_band: float,
+        minimum_variance: float,
+    ) -> torch.Tensor:
+        """Return (M, 2, 2) pixel covariances in the order of the selected IDs.
+
+        Logs and quaternions hold all N model rows. The M int64 indices
+        identify Gaussians past the near plane, and means holds the aligned
+        (M, 3) camera-space centers. Camera rotation and intrinsics are fixed.
+        """
+        arrays = tuple(
+            t.contiguous()
+            for t in (logs, quats, indices, means, rotation, focal, tan_half_fov)
+        )
+        output = means.new_empty((means.shape[0], 2, 2))
+        ctx.save_for_backward(*arrays, output)
+        ctx.settings = guard_band, minimum_variance
+        _launch_covariance_build_and_projection(arrays, output, ctx.settings)
+        return output
+
+    @staticmethod
+    @once_differentiable
+    def backward(ctx, upstream: torch.Tensor):
+        """Return gradients for log scales, quaternions, and camera-space means."""
+        *arrays, output = ctx.saved_tensors
+        gradients = tuple(torch.zeros_like(arrays[i]) for i in (0, 1, 3))
+        _launch_covariance_build_and_projection(
+            arrays, output, ctx.settings, (*gradients, upstream.contiguous())
+        )
+        grad_logs, grad_quats, grad_means = gradients
+        return grad_logs, grad_quats, None, grad_means, None, None, None, None, None

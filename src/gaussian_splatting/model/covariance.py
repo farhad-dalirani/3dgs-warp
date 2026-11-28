@@ -70,6 +70,27 @@ def build_covariance(
     return transform @ transform.mT
 
 
+@wp.func
+def build_world_covariance_wp(logs: wp.vec3, q: wp.vec4) -> wp.mat33:
+    """Build a world covariance from log scales and a (w, x, y, z) quaternion."""
+    q = q / wp.length(q)
+    w, x, y, z = q[0], q[1], q[2], q[3]
+    rotation = wp.mat33(
+        1.0 - 2.0 * (y * y + z * z),
+        2.0 * (x * y - w * z),
+        2.0 * (x * z + w * y),
+        2.0 * (x * y + w * z),
+        1.0 - 2.0 * (x * x + z * z),
+        2.0 * (y * z - w * x),
+        2.0 * (x * z - w * y),
+        2.0 * (y * z + w * x),
+        1.0 - 2.0 * (x * x + y * y),
+    )
+    scales = wp.vec3(wp.exp(logs[0]), wp.exp(logs[1]), wp.exp(logs[2]))
+    transform = rotation * wp.diag(scales)
+    return transform * wp.transpose(transform)
+
+
 @wp.kernel
 def _build_covariance_wp(
     log_scales: wp.array(dtype=wp.vec3),
@@ -94,24 +115,9 @@ def _build_covariance_wp(
     gaussian_id = row
     if gaussian_indices.shape[0] != 0:
         gaussian_id = int(gaussian_indices[row])
-    q = quaternions[gaussian_id]
-    q = q / wp.length(q)
-    w, x, y, z = q[0], q[1], q[2], q[3]
-    rotation = wp.mat33(
-        1.0 - 2.0 * (y * y + z * z),
-        2.0 * (x * y - w * z),
-        2.0 * (x * z + w * y),
-        2.0 * (x * y + w * z),
-        1.0 - 2.0 * (x * x + z * z),
-        2.0 * (y * z - w * x),
-        2.0 * (x * z - w * y),
-        2.0 * (y * z + w * x),
-        1.0 - 2.0 * (x * x + y * y),
+    covariances[row] = build_world_covariance_wp(
+        log_scales[gaussian_id], quaternions[gaussian_id]
     )
-    logs = log_scales[gaussian_id]
-    scales = wp.vec3(wp.exp(logs[0]), wp.exp(logs[1]), wp.exp(logs[2]))
-    transform = rotation * wp.diag(scales)
-    covariances[row] = transform * wp.transpose(transform)
 
 
 def _launch_covariance(
