@@ -324,7 +324,20 @@ def _world_projection_rows(
     tan_half_fov: wp.array[wp.float32],
     guard_band: float,
 ):
-    """Return the two rows of the clamped pixel Jacobian times camera rotation."""
+    """Compose the perspective Jacobian with the world-to-camera rotation.
+
+    Args:
+        index: Row of the selected Gaussian in the camera-space center array.
+        means: Camera-space centers with shape (M, 3) and positive depths.
+        rotation: World-to-camera rotation matrix with shape (3, 3).
+        focal: Horizontal and vertical focal lengths in pixels.
+        tan_half_fov: Tangents of the horizontal and vertical half FOVs.
+        guard_band: Multiplier for the normalized coordinate clamp limits.
+
+    Returns:
+        Two vec3 values holding the rows of J @ R. The clamp affects the
+        Jacobian evaluation while the original center determines depth.
+    """
     x = means[index, 0]
     y = means[index, 1]
     z = means[index, 2]
@@ -580,7 +593,22 @@ def _build_and_project_covariances_wp(
     minimum_variance: float,
     projected: wp.array3d[wp.float32],
 ):
-    """Build and project one selected covariance in thread-local storage."""
+    """Write one selected Gaussian's pixel covariance per CUDA thread.
+
+    Args:
+        logs: Three axis log scales per model row.
+        quats: Nonzero (w, x, y, z) quaternion per model row.
+        indices: Int64 model row IDs, one per selected Gaussian.
+        means: Camera-space centers aligned with indices, with positive depth.
+        rotation: World-to-camera rotation matrix with shape (3, 3).
+        focal: Horizontal and vertical focal lengths in pixels.
+        tan_half_fov: Tangents of the horizontal and vertical half FOVs.
+        guard_band: Multiplier for the Jacobian clamp limits.
+        minimum_variance: Pixel variance added to each output diagonal entry.
+        projected: Writable (M, 2, 2) output for the M selected Gaussians.
+
+    The intermediate 3x3 world covariance stays in thread-local storage.
+    """
     index = wp.tid()
     row = indices[index]
     covariance = build_world_covariance_wp(logs[row], quats[row])
@@ -612,8 +640,16 @@ def _launch_covariance_build_and_projection(
 ) -> None:
     """Launch the fused CUDA kernel or its adjoint on the current PyTorch stream.
 
-    In adjoint mode, gradients holds the zeroed scale, quaternion, and
-    center buffers followed by the upstream pixel covariance gradient.
+    Args:
+        arrays: Contiguous CUDA tensors in kernel order: log scales,
+            quaternions, selected int64 row IDs, camera-space centers,
+            rotation, focal lengths, and half-FOV tangents.
+        output: (M, 2, 2) pixel covariance buffer. Forward writes it and
+            backward uses the saved buffer.
+        settings: Guard-band multiplier followed by minimum pixel variance.
+        gradients: Supply zero-initialized destination buffers for log scales,
+            quaternions, and centers, followed by the upstream pixel
+            covariance gradient. Omit to launch forward.
     """
     if output.shape[0] == 0:
         return
@@ -668,11 +704,22 @@ class BuildAndProjectCovariances(torch.autograd.Function):
         guard_band: float,
         minimum_variance: float,
     ) -> torch.Tensor:
-        """Return (M, 2, 2) pixel covariances in the order of the selected IDs.
+        """Fuse covariance construction and projection for selected CUDA rows.
 
-        Logs and quaternions hold all N model rows. The M int64 indices
-        identify Gaussians past the near plane, and means holds the aligned
-        (M, 3) camera-space centers. Camera rotation and intrinsics are fixed.
+        Args:
+            ctx: Autograd context that saves the inputs and output for backward.
+            logs: Axis log scales with shape (N, 3) for all model rows.
+            quats: Nonzero (w, x, y, z) quaternions with shape (N, 4).
+            indices: Int64 IDs of the M Gaussians past the near plane.
+            means: Aligned camera-space centers with shape (M, 3).
+            rotation: Fixed world-to-camera rotation with shape (3, 3).
+            focal: Fixed horizontal and vertical focal lengths in pixels.
+            tan_half_fov: Fixed tangents of the horizontal and vertical half FOVs.
+            guard_band: Multiplier for the Jacobian clamp limits.
+            minimum_variance: Pixel variance added to each output diagonal entry.
+
+        Returns:
+            Float32 pixel covariances of shape (M, 2, 2) in the order of indices.
         """
         arrays = tuple(
             t.contiguous()
@@ -687,7 +734,18 @@ class BuildAndProjectCovariances(torch.autograd.Function):
     @staticmethod
     @once_differentiable
     def backward(ctx, upstream: torch.Tensor):
-        """Return gradients for log scales, quaternions, and camera-space means."""
+        """Differentiate the fused operation with Warp's adjoint.
+
+        Args:
+            ctx: Autograd context with the saved tensors and projection settings.
+            upstream: Gradient of the pixel covariances with shape (M, 2, 2).
+
+        Returns:
+            Gradients in forward input order. Log-scale and quaternion gradients
+            have one row per model Gaussian, with zeros for unselected rows.
+            Center gradients have one row per selected Gaussian. Indices and
+            fixed camera settings have None entries.
+        """
         *arrays, output = ctx.saved_tensors
         gradients = tuple(torch.zeros_like(arrays[i]) for i in (0, 1, 3))
         _launch_covariance_build_and_projection(

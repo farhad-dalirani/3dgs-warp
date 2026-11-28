@@ -72,7 +72,16 @@ def build_covariance(
 
 @wp.func
 def build_world_covariance_wp(logs: wp.vec3, q: wp.vec4) -> wp.mat33:
-    """Build a world covariance from log scales and a (w, x, y, z) quaternion."""
+    """Build a Gaussian's world-space covariance in thread-local storage.
+
+    Args:
+        logs: Logarithmic standard deviations along the three local axes.
+        q: Nonzero quaternion in (w, x, y, z) order, normalized here.
+
+    Returns:
+        The symmetric 3x3 covariance R @ diag(exp(2 * logs)) @ R.T,
+        where R is the rotation represented by the normalized quaternion.
+    """
     q = q / wp.length(q)
     w, x, y, z = q[0], q[1], q[2], q[3]
     rotation = wp.mat33(
