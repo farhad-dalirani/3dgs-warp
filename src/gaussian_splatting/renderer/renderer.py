@@ -22,7 +22,8 @@ from gaussian_splatting.renderer.projections import (
 )
 from gaussian_splatting.renderer.rasterizer import RasterizerFunction
 from gaussian_splatting.renderer.sorting import (
-    sort_overlaps_by_tile_and_depth,
+    pack_tile_depth_keys,
+    sort_tile_depth_keys,
     tile_ranges_from_sorted_ids,
 )
 from gaussian_splatting.renderer.tiling import (
@@ -275,8 +276,6 @@ class Renderer:
                 tile_count_y,
                 self.tile_size,
             )
-            _sort_order = torch.argsort(keys)
-            _sorted_tile_ids = keys[_sort_order] >> 32
         else:
             radii_px, _, covered_tiles = prepare_splat_tile_coverage(
                 means_px=visible_means_px,
@@ -309,10 +308,11 @@ class Renderer:
                     ).nonzero(as_tuple=True)[0]
                     tile_ids = tile_ids[keep]
                     projected_rows = projected_rows[keep]
-            _sort_order = sort_overlaps_by_tile_and_depth(
-                tile_ids, projected_rows, visible_depths_c
-            )
-            _sorted_tile_ids = tile_ids[_sort_order]
+            keys = pack_tile_depth_keys(tile_ids, projected_rows, visible_depths_c)
+
+        _sort_order, _sorted_tile_ids = sort_tile_depth_keys(
+            keys, tile_count_x * tile_count_y
+        )
 
         # Store each tile's half-open range into the sorted Gaussian-ID array.
         _tile_ranges = tile_ranges_from_sorted_ids(

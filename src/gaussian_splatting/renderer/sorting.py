@@ -1,4 +1,7 @@
 import torch
+import warp as wp
+
+from gaussian_splatting.utils.warp_stream import warp_stream_for_tensor
 
 
 def tile_ranges_from_sorted_ids(
@@ -148,7 +151,53 @@ def sort_overlaps_by_tile_and_depth(
     Tile IDs are nonnegative int64 values below 2**31, projected rows index
     depths_c, and depths are positive finite float32 values.
     """
+    return torch.argsort(pack_tile_depth_keys(tile_ids, projected_rows, depths_c))
+
+
+def pack_tile_depth_keys(
+    tile_ids: torch.Tensor, projected_rows: torch.Tensor, depths_c: torch.Tensor
+) -> torch.Tensor:
+    """Pack the tile ID above the bits of each positive float32 depth."""
     pair_depths = depths_c[projected_rows]
     depth_bits = pair_depths.contiguous().view(torch.int32).to(torch.int64)
-    tile_depth_keys = (tile_ids << 32) | (depth_bits & 0xFFFFFFFF)
-    return torch.argsort(tile_depth_keys)
+    return (tile_ids << 32) | (depth_bits & 0xFFFFFFFF)
+
+
+
+def sort_tile_depth_keys(
+    keys: torch.Tensor, tile_count: int
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return the overlap permutation and corresponding sorted tile IDs.
+
+    Keys hold nonnegative tile IDs in the upper 32 bits and positive depth
+    bits below. CUDA sorts the meaningful bits using Warp on PyTorch's
+    current stream. The input keys stay available in their original order.
+
+    Args:
+        keys: Packed int64 keys, one per Gaussian-tile overlap.
+        tile_count: Total number of tiles, including empty tiles.
+
+    Returns:
+        Original overlap positions in sorted order, followed by sorted
+        int64 tile IDs. Equal CUDA keys retain their input order.
+    """
+    count = keys.numel()
+    # The CUDA sorter uses 32-bit item counts and permutation values.
+    if not keys.is_cuda or count < 2 or count > torch.iinfo(torch.int32).max:
+        order = torch.argsort(keys)
+        return order, keys[order] >> 32
+
+    wp.init()
+    key_buffer = keys.new_empty(2 * count)
+    key_buffer[:count].copy_(keys)
+    order_buffer = keys.new_empty(2 * count, dtype=torch.int32)
+    torch.arange(count, out=order_buffer[:count])
+    end_bit = 32 + (tile_count - 1).bit_length()
+    with wp.ScopedStream(warp_stream_for_tensor(keys), sync_enter=False):
+        wp.utils.radix_sort_pairs(
+            wp.from_torch(key_buffer, requires_grad=False),
+            wp.from_torch(order_buffer, requires_grad=False),
+            count,
+            end_bit=end_bit,
+        )
+    return order_buffer[:count], key_buffer[:count] >> 32

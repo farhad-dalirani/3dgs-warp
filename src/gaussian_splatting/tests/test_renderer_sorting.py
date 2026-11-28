@@ -3,6 +3,7 @@ import torch
 
 from gaussian_splatting.renderer.sorting import (
     sort_gaussians_by_tile_and_depth,
+    sort_tile_depth_keys,
     tile_ranges_from_sorted_ids,
 )
 
@@ -77,3 +78,19 @@ def test_rejects_pair_with_unknown_global_gaussian_id() -> None:
             gaussian_indices=torch.tensor([7]),
             depths_c=torch.tensor([1.0]),
         )
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+def test_warp_tile_sort_preserves_ties_on_pytorch_stream() -> None:
+    """Sort packed depth keys stably on a non-default CUDA stream."""
+    stream = torch.cuda.Stream()
+    with torch.cuda.stream(stream):
+        tiles = torch.tensor([4, 1, 4, 1, 4, 0], device="cuda")
+        depths = torch.tensor([1.0, 3.0, 0.5, 3.0, 1.0, 4.0], device="cuda")
+        keys = (tiles << 32) | depths.view(torch.int32).long()
+        order, sorted_tiles = sort_tile_depth_keys(keys, tile_count=5)
+        expected = torch.argsort(keys, stable=True)
+
+    stream.synchronize()
+    torch.testing.assert_close(order.long(), expected)
+    torch.testing.assert_close(sorted_tiles, tiles[expected])
