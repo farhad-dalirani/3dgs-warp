@@ -1,11 +1,3 @@
-"""Convert between RGB and real SH coefficients for 3D Gaussian Splatting.
-
-Degree zero (DC) represents view-independent color. Higher bands add
-view-dependent color using the world-space direction from the camera center
-to each Gaussian. Coefficients are ordered by degree l, then by signed order
-m from -l to l, at index l * (l + 1) + m.
-"""
-
 import torch
 import warp as wp
 from torch.autograd.function import FunctionCtx, once_differentiable
@@ -14,6 +6,80 @@ from gaussian_splatting.utils.warp_stream import warp_stream_for_tensor
 
 _SH_DC = wp.constant(0.28209479177387814)
 MAX_SH_DEGREE = 3
+
+
+@wp.func
+def _evaluate_sh_bands(
+    color: wp.vec3,
+    coefficients: wp.array2d(dtype=wp.vec3),
+    row: int,
+    offset: int,
+    view_direction: wp.vec3,
+    degree: int,
+) -> wp.vec3:
+    """Add directional SH bands and the RGB offset to the DC contribution.
+
+    Args:
+        color: RGB contribution from the degree-zero coefficient.
+        coefficients: RGB coefficient vectors indexed by Gaussian and band.
+        row: Gaussian row in the coefficient array.
+        offset: Zero when the table includes DC, or -1 when it starts at
+            the first directional coefficient.
+        view_direction: World-space vector from camera to Gaussian.
+        degree: Highest active SH degree, from 0 through 3.
+
+    Returns:
+        RGB with the 0.5 offset applied, before clamping.
+    """
+    if degree >= 1:
+        direction = wp.normalize(view_direction)
+        x, y, z = direction[0], direction[1], direction[2]
+        color += 0.4886025119029199 * (
+            -y * coefficients[row, 1 + offset]
+            + z * coefficients[row, 2 + offset]
+            - x * coefficients[row, 3 + offset]
+        )
+
+        if degree >= 2:
+            xx, yy, zz = x * x, y * y, z * z
+            xy, yz, xz = x * y, y * z, x * z
+            color += 1.0925484305920792 * (
+                xy * coefficients[row, 4 + offset]
+                - yz * coefficients[row, 5 + offset]
+                - xz * coefficients[row, 7 + offset]
+            )
+            color += (
+                0.31539156525252005
+                * (2.0 * zz - xx - yy)
+                * coefficients[row, 6 + offset]
+            )
+            color += 0.5462742152960396 * (xx - yy) * coefficients[row, 8 + offset]
+
+            if degree >= 3:
+                color -= 0.5900435899266435 * (
+                    y * (3.0 * xx - yy) * coefficients[row, 9 + offset]
+                    + x * (xx - 3.0 * yy) * coefficients[row, 15 + offset]
+                )
+                color += 2.890611442640554 * xy * z * coefficients[row, 10 + offset]
+                color -= (
+                    0.4570457994644658
+                    * (4.0 * zz - xx - yy)
+                    * (
+                        y * coefficients[row, 11 + offset]
+                        + x * coefficients[row, 13 + offset]
+                    )
+                )
+                color += (
+                    0.3731763325901154
+                    * z
+                    * (2.0 * zz - 3.0 * (xx + yy))
+                    * coefficients[row, 12 + offset]
+                )
+                color += (
+                    1.445305721320277 * z * (xx - yy) * coefficients[row, 14 + offset]
+                )
+
+    return color + wp.vec3(0.5)
 
 
 @wp.kernel
@@ -40,44 +106,35 @@ def _evaluate_sh(
     """
     i = wp.tid()
     color = _SH_DC * coefficients[i, 0]
-    if degree >= 1:
-        direction = wp.normalize(view_directions[i])
-        x, y, z = direction[0], direction[1], direction[2]
-        color += 0.4886025119029199 * (
-            -y * coefficients[i, 1] + z * coefficients[i, 2] - x * coefficients[i, 3]
-        )
+    colors[i] = _evaluate_sh_bands(
+        color, coefficients, i, 0, view_directions[i], degree
+    )
 
-        if degree >= 2:
-            xx, yy, zz = x * x, y * y, z * z
-            xy, yz, xz = x * y, y * z, x * z
-            color += 1.0925484305920792 * (
-                xy * coefficients[i, 4]
-                - yz * coefficients[i, 5]
-                - xz * coefficients[i, 7]
-            )
-            color += 0.31539156525252005 * (2.0 * zz - xx - yy) * coefficients[i, 6]
-            color += 0.5462742152960396 * (xx - yy) * coefficients[i, 8]
 
-            if degree >= 3:
-                color -= 0.5900435899266435 * (
-                    y * (3.0 * xx - yy) * coefficients[i, 9]
-                    + x * (xx - 3.0 * yy) * coefficients[i, 15]
-                )
-                color += 2.890611442640554 * xy * z * coefficients[i, 10]
-                color -= (
-                    0.4570457994644658
-                    * (4.0 * zz - xx - yy)
-                    * (y * coefficients[i, 11] + x * coefficients[i, 13])
-                )
-                color += (
-                    0.3731763325901154
-                    * z
-                    * (2.0 * zz - 3.0 * (xx + yy))
-                    * coefficients[i, 12]
-                )
-                color += 1.445305721320277 * z * (xx - yy) * coefficients[i, 14]
+@wp.kernel
+def _evaluate_indexed_sh(
+    dc: wp.array2d(dtype=wp.vec3),
+    higher: wp.array2d(dtype=wp.vec3),
+    gaussian_indices: wp.array(dtype=wp.int64),
+    view_directions: wp.array(dtype=wp.vec3),
+    degree: int,
+    colors: wp.array(dtype=wp.vec3),
+):
+    """Read model coefficients by Gaussian ID and write RGB per selected row.
 
-    colors[i] = color + wp.vec3(0.5)
+    Args:
+        dc: One RGB coefficient vector per model row.
+        higher: Directional RGB coefficients in SH order after DC.
+        gaussian_indices: In-range int64 model row ID for each output row.
+        view_directions: World-space camera-to-Gaussian vectors aligned with IDs.
+        degree: Highest SH degree to evaluate.
+        colors: Writable buffer with one unclamped RGB vector per selected row.
+    """
+    i = wp.tid()
+    row = int(gaussian_indices[i])
+    colors[i] = _evaluate_sh_bands(
+        _SH_DC * dc[row, 0], higher, row, -1, view_directions[i], degree
+    )
 
 
 def sh_coefficient_count(degree: int) -> int:
@@ -234,6 +291,146 @@ class _EvaluateSH(torch.autograd.Function):
                 (grad_coefficients, grad_directions, grad_colors.contiguous()),
             )
         return grad_coefficients, grad_directions, None
+
+
+def _launch_indexed_sh(
+    inputs: tuple[torch.Tensor, ...],
+    colors: torch.Tensor,
+    degree: int,
+    gradients: tuple[torch.Tensor, ...] | None = None,
+) -> None:
+    """Launch indexed SH evaluation or its adjoint on PyTorch's CUDA stream.
+
+    Args:
+        inputs: Contiguous CUDA tensors in kernel order: DC coefficients,
+            directional coefficients, Gaussian IDs, and view directions.
+        colors: Float32 (M, 3) buffer that forward writes and backward reuses.
+        degree: Highest active SH degree.
+        gradients: In backward, the zeroed DC, directional, and view-direction
+            gradient buffers, followed by the upstream RGB gradient.
+    """
+    if colors.shape[0] == 0:
+        return
+    dc, higher, indices, directions = inputs
+    wp.init()
+    adj_inputs, adj_outputs = [], []
+    if gradients is not None:
+        grad_dc, grad_higher, grad_directions, upstream = gradients
+        adj_inputs = [
+            _as_warp_vector_array(grad_dc),
+            _as_warp_vector_array(grad_higher),
+            None,
+            _as_warp_vector_array(grad_directions),
+            None,
+        ]
+        adj_outputs = [_as_warp_vector_array(upstream)]
+    wp.launch(
+        _evaluate_indexed_sh,
+        dim=colors.shape[0],
+        inputs=[
+            _as_warp_vector_array(dc),
+            _as_warp_vector_array(higher),
+            wp.from_torch(indices, requires_grad=False),
+            _as_warp_vector_array(directions),
+            degree,
+        ],
+        outputs=[_as_warp_vector_array(colors)],
+        adj_inputs=adj_inputs,
+        adj_outputs=adj_outputs,
+        device=wp.device_from_torch(colors.device),
+        stream=warp_stream_for_tensor(colors),
+        adjoint=gradients is not None,
+        record_tape=False,
+    )
+
+
+class _EvaluateIndexedSH(torch.autograd.Function):
+    """Read coefficients by model row and differentiate into the full arrays."""
+
+    @staticmethod
+    def forward(
+        ctx: FunctionCtx,
+        dc: torch.Tensor,
+        higher: torch.Tensor,
+        indices: torch.Tensor,
+        directions: torch.Tensor,
+        degree: int,
+    ) -> torch.Tensor:
+        """Evaluate selected colors and save the inputs for backward.
+
+        Args:
+            ctx: PyTorch autograd context that saves the contiguous inputs,
+                the output buffer, and the active degree.
+            dc: Float32 DC coefficients with shape (N, 1, 3).
+            higher: Float32 directional coefficients with shape (N, K, 3).
+            indices: Int64 model IDs for the M selected Gaussians.
+            directions: Float32 camera-to-Gaussian vectors with shape (M, 3),
+                aligned with indices.
+            degree: Highest active SH degree.
+
+        Returns:
+            Unclamped float32 RGB with shape (M, 3) in selection order.
+        """
+        inputs = tuple(t.contiguous() for t in (dc, higher, indices, directions))
+        colors = directions.new_empty((directions.shape[0], 3))
+        _launch_indexed_sh(inputs, colors, degree)
+        ctx.save_for_backward(*inputs, colors)
+        ctx.degree = degree
+        return colors
+
+    @staticmethod
+    @once_differentiable
+    def backward(ctx: FunctionCtx, upstream: torch.Tensor):
+        """Accumulate first-order gradients through the indexed SH reads.
+
+        Args:
+            ctx: Autograd context holding the forward tensors and SH degree.
+            upstream: RGB gradient with shape (M, 3).
+
+        Returns:
+            Gradients in forward input order. Coefficient gradients have one
+            row per model Gaussian, and repeated IDs accumulate into the same
+            row. Unselected rows and inactive bands receive zeros. Direction
+            gradients follow selection order. IDs and degree receive None.
+        """
+        *inputs, colors = ctx.saved_tensors
+        dc, higher, _, directions = inputs
+        gradients = tuple(torch.zeros_like(t) for t in (dc, higher, directions))
+        _launch_indexed_sh(
+            tuple(inputs), colors, ctx.degree, (*gradients, upstream.contiguous())
+        )
+        grad_dc, grad_higher, grad_directions = gradients
+        return grad_dc, grad_higher, None, grad_directions, None
+
+
+def evaluate_indexed_sh_colors(
+    dc: torch.Tensor,
+    higher: torch.Tensor,
+    indices: torch.Tensor,
+    directions: torch.Tensor,
+    degree: int,
+) -> torch.Tensor:
+    """Evaluate float32 CUDA colors for trusted, in-range model row IDs.
+
+    Args:
+        dc: Float32 DC coefficients with shape (N, 1, 3).
+        higher: Float32 directional coefficients with shape (N, K, 3),
+            with enough bands for degree.
+        indices: Int64 model row IDs of shape (M,), each in [0, N).
+        directions: Float32 world-space camera-to-Gaussian vectors with
+            shape (M, 3), aligned with indices.
+        degree: Highest active SH degree, from 0 through 3.
+
+    Returns:
+        Float32 CUDA RGB with shape (M, 3) in the order of indices.
+        Negative channels are clamped to zero.
+
+    All inputs share one CUDA device. Unselected coefficient rows receive
+    zero gradient, and repeated row IDs accumulate into the same row.
+    """
+    return _EvaluateIndexedSH.apply(dc, higher, indices, directions, degree).clamp_min(
+        0.0
+    )
 
 
 def rgb_to_sh_dc(rgb: torch.Tensor) -> torch.Tensor:

@@ -9,6 +9,7 @@ from gaussian_splatting.data.camera import Camera
 from gaussian_splatting.model.covariance import build_covariance_from_parameters
 from gaussian_splatting.model.spherical_harmonics import (
     MAX_SH_DEGREE,
+    evaluate_indexed_sh_colors,
     evaluate_sh_colors,
     initialize_sh_coefficients,
     sh_coefficient_count,
@@ -222,6 +223,8 @@ class GaussianSplattingModel(nn.Module):
                 aligned with the directions. Defaults to all Gaussian rows.
             degree: Highest band to include. Defaults to the active degree.
             validate_values: Whether to check directions for finite values.
+                Trusted CUDA callers can pass False with in-range, nonnegative
+                model row IDs to use indexed evaluation.
 
         Returns:
             Differentiable RGB tensor of shape (N, 3) in the model dtype.
@@ -262,6 +265,16 @@ class GaussianSplattingModel(nn.Module):
         coefficient_count = sh_coefficient_count(degree)
         if degree > self.max_sh_degree:
             raise ValueError("Requested SH degree exceeds the model's maximum")
+        if (
+            degree > 0
+            and gaussian_indices is not None
+            and not validate_values
+            and self.device.type == "cuda"
+            and self.dtype == torch.float32
+        ):
+            return evaluate_indexed_sh_colors(
+                self.sh_dc, self.sh_rest, gaussian_indices, view_directions_w, degree
+            )
         dc = self.sh_dc if gaussian_indices is None else self.sh_dc[gaussian_indices]
         if degree == 0:
             return sh_dc_to_rgb(dc[:, 0])

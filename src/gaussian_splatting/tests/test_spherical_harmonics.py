@@ -5,6 +5,7 @@ import torch
 from torch.nn.functional import normalize
 
 from gaussian_splatting.model.spherical_harmonics import (
+    evaluate_indexed_sh_colors,
     evaluate_sh_colors,
     initialize_sh_coefficients,
 )
@@ -117,3 +118,29 @@ def test_active_degree_requires_available_coefficients() -> None:
     coefficients = initialize_sh_coefficients(rgb, max_degree=1)
     with pytest.raises(ValueError, match="K >= 9"):
         evaluate_sh_colors(coefficients, rgb, degree=2)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+@pytest.mark.parametrize(
+    "degree, rows", [(1, [5, 2, 5]), (2, [5, 2]), (3, [5, 2]), (3, [])]
+)
+def test_indexed_sh_matches_gathered_colors_and_gradients(degree, rows) -> None:
+    """Compare indexed Warp reads and gradients with explicit PyTorch gathers."""
+    rng = torch.Generator(device="cuda").manual_seed(42)
+    dc = torch.randn(8, 1, 3, device="cuda", generator=rng).requires_grad_()
+    higher = torch.randn(8, 15, 3, device="cuda", generator=rng).requires_grad_()
+    directions = torch.randn(
+        len(rows), 3, device="cuda", generator=rng
+    ).requires_grad_()
+    indices = torch.tensor(rows, device="cuda", dtype=torch.int64)
+    expected = evaluate_sh_colors(
+        torch.cat((dc[indices], higher[indices]), dim=1), directions, degree
+    )
+    actual = evaluate_indexed_sh_colors(dc, higher, indices, directions, degree)
+    torch.testing.assert_close(actual, expected)
+    upstream = torch.randn(actual.shape, device="cuda", generator=rng)
+    inputs = dc, higher, directions
+    expected_grads = torch.autograd.grad(expected, inputs, upstream)
+    actual_grads = torch.autograd.grad(actual, inputs, upstream)
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=True):
+        torch.testing.assert_close(actual_grad, expected_grad, rtol=2e-5, atol=2e-5)
