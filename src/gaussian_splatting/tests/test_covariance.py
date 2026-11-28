@@ -125,3 +125,25 @@ def test_fused_covariance_matches_torch_forward_and_backward() -> None:
     actual_grads = torch.autograd.grad(actual, (log_scales, qvec), upstream)
     for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=True):
         torch.testing.assert_close(actual_grad, expected_grad, atol=3e-4, rtol=3e-5)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+@pytest.mark.parametrize("rows", [[], [7, 1, 4, 1]])
+def test_indexed_covariance_matches_dense_selection(rows: list[int]) -> None:
+    """Compare selected outputs and full parameter gradients with dense gathering."""
+    rng = torch.Generator(device="cuda").manual_seed(42)
+    logs = torch.randn((8, 3), device="cuda", generator=rng).requires_grad_()
+    rotations = torch.randn((8, 4), device="cuda", generator=rng).requires_grad_()
+    indices = torch.tensor(rows, dtype=torch.int64, device="cuda")
+    dense = build_covariance_from_parameters(logs, rotations, validate_values=False)
+    actual = build_covariance_from_parameters(
+        logs, rotations, validate_values=False, gaussian_indices=indices
+    )
+    expected = dense[indices]
+    upstream = torch.randn(actual.shape, device="cuda", generator=rng)
+
+    torch.testing.assert_close(actual, expected)
+    actual_grad = torch.autograd.grad(actual, (logs, rotations), upstream)
+    expected_grad = torch.autograd.grad(expected, (logs, rotations), upstream)
+    for indexed, full in zip(actual_grad, expected_grad, strict=True):
+        torch.testing.assert_close(indexed, full, atol=2e-5, rtol=2e-5)

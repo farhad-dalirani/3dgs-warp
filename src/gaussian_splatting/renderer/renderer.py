@@ -151,10 +151,6 @@ class Renderer:
         # checks that read device scalars; direct utility calls stay validated.
         validate_values = not all_means_w.is_cuda
         use_cached_covariances = world_covariances is not None
-        if world_covariances is None:
-            world_covariances = gaussian_model.compute_covariances_w(
-                validate_values=validate_values
-            )
 
         # Transform Gaussians into camera coordinates.
         all_means_c = transform_gaussian_means_world_to_camera(
@@ -166,7 +162,18 @@ class Renderer:
         global_gaussian_indices = self.culling.indices_beyond_near_plane(
             means_c=all_means_c, validate_values=validate_values
         )
-        visible_covariances_w = world_covariances[global_gaussian_indices]
+        grad_enabled = torch.is_grad_enabled()
+        if world_covariances is None and all_means_w.is_cuda and grad_enabled:
+            visible_covariances_w = gaussian_model.compute_covariances_w(
+                validate_values=False,
+                gaussian_indices=global_gaussian_indices,
+            )
+        else:
+            if world_covariances is None:
+                world_covariances = gaussian_model.compute_covariances_w(
+                    validate_values=validate_values
+                )
+            visible_covariances_w = world_covariances[global_gaussian_indices]
 
         visible_means_c = all_means_c[global_gaussian_indices]
         # Project the surviving Gaussians into image space.
@@ -174,7 +181,6 @@ class Renderer:
             means_c=visible_means_c,
             camera=camera,
         )
-        grad_enabled = torch.is_grad_enabled()
         use_fused_projection = (
             all_means_w.is_cuda
             and all_means_w.dtype == torch.float32

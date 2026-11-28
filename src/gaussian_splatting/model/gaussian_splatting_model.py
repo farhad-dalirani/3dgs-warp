@@ -152,12 +152,28 @@ class GaussianSplattingModel(nn.Module):
         """
         return self.compute_covariances_w()
 
-    def compute_covariances_w(self, *, validate_values: bool = True) -> torch.Tensor:
-        """Build covariances; trusted CUDA rendering can skip scalar validation."""
+    def compute_covariances_w(
+        self,
+        *,
+        validate_values: bool = True,
+        gaussian_indices: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Build world-space covariances in model order or selected row order.
+
+        Args:
+            validate_values: Check quaternion norms. Trusted CUDA rendering
+                can skip this device-synchronizing check.
+            gaussian_indices: Optional int64 row IDs on the model device.
+
+        Returns:
+            A tensor of shape (M, 3, 3), where M is the number of selected
+            rows or the full Gaussian count when no selection is supplied.
+        """
         return build_covariance_from_parameters(
             log_scales=self.log_scales,
             qvec=self.quaternions,
             validate_values=validate_values,
+            gaussian_indices=gaussian_indices,
         )
 
     @property
