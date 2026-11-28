@@ -7,7 +7,8 @@ class TrainingConfig:
     """Settings for Gaussian splatting training.
 
     Each completed warm-up milestone doubles the training resolution until
-    images reach the requested base resolution.
+    images reach the requested base resolution. With prefetch_gpu enabled,
+    CUDA training prepares and uploads one training image ahead.
     """
 
     iterations: int = 30_000
@@ -23,6 +24,7 @@ class TrainingConfig:
     tensorboard: bool = True
     tensorboard_log_dir: Path | None = None
     eval_interval: int = 1_000
+    prefetch_gpu: bool = True
 
     @property
     def tensorboard_root(self) -> Path:

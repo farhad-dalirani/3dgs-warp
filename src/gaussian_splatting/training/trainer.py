@@ -1,5 +1,6 @@
 from bisect import bisect_right
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import replace
 from tempfile import mkdtemp
@@ -67,6 +68,23 @@ def train(
     )
     generator = torch.Generator(device="cpu").manual_seed(config.seed)
     view_queue: list[int] = []
+    device, dtype = model.device, model.dtype
+
+    def next_view(iteration: int) -> tuple[int, int]:
+        """Select the next shuffled image and its scheduled downscale."""
+        nonlocal view_queue
+        if not view_queue:
+            view_queue = torch.randperm(
+                len(image_ids), generator=generator, device="cpu"
+            ).tolist()
+        completed_stages = bisect_right(config.resolution_warmup_steps, iteration - 1)
+        remaining_stages = len(config.resolution_warmup_steps) - completed_stages
+        return image_ids[view_queue.pop()], config.image_downscale * 2**remaining_stages
+
+    def load_sample(image_id: int, downscale: int) -> DatasetSample:
+        """Load a training image and match its camera to the target resolution."""
+        return _resize_sample(dataset.get_by_image_id(image_id), downscale)
+
     density_stats = None
     if optimization_config.adaptive_density:
         density_stats = DensityStatistics(model)
@@ -90,22 +108,47 @@ def train(
                 disable=not config.show_progress,
             )
         )
+        worker = None
+        transfer_stream = None
+        if config.prefetch_gpu and device.type == "cuda":
+            worker = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+            transfer_stream = torch.cuda.Stream(device=device)
+        pending = None
+
         for iteration in progress:
             if should_stop is not None and should_stop():
                 break
-            if not view_queue:
-                view_queue = torch.randperm(
-                    len(image_ids), generator=generator, device="cpu"
-                ).tolist()
 
-            completed_stages = bisect_right(
-                config.resolution_warmup_steps, iteration - 1
-            )
-            remaining_stages = len(config.resolution_warmup_steps) - completed_stages
-            downscale = config.image_downscale * 2**remaining_stages
-            sample = _resize_sample(
-                dataset.get_by_image_id(image_ids[view_queue.pop()]), downscale
-            ).to(device=model.device, dtype=model.dtype)
+            if pending is None:
+                image_id, downscale = next_view(iteration)
+                sample = load_sample(image_id, downscale)
+            else:
+                future, downscale = pending
+                sample, ready = future.result()
+                stream = torch.cuda.current_stream(device)
+                stream.wait_event(ready)
+                # The image was allocated on the transfer stream and is read here.
+                sample.pixels.record_stream(stream)
+            sample = sample.to(device=device, dtype=dtype)
+
+            if (
+                worker is not None
+                and transfer_stream is not None
+                and iteration < config.iterations
+            ):
+                next_id, next_downscale = next_view(iteration + 1)
+                pending = (
+                    worker.submit(
+                        _upload_training_image,
+                        load_sample,
+                        next_id,
+                        next_downscale,
+                        transfer_stream,
+                        device,
+                        dtype,
+                    ),
+                    next_downscale,
+                )
 
             position_group["lr"] = position_learning_rate(
                 optimization_config, iteration, scene_extent
@@ -188,6 +231,28 @@ def train(
 
     optimizer.zero_grad(set_to_none=True)
     return completed_steps
+
+
+def _upload_training_image(
+    load_sample: Callable[[int, int], DatasetSample],
+    image_id: int,
+    downscale: int,
+    stream: torch.cuda.Stream,
+    device: torch.device,
+    dtype: torch.dtype,
+) -> tuple[DatasetSample, torch.cuda.Event]:
+    """Load, pin, and queue one image for upload on the transfer stream.
+
+    Return the sample with its image on the GPU and an event that the
+    training stream waits on before using the pixels. The camera stays on
+    the CPU until the training loop moves it to the model device.
+    """
+    sample = load_sample(image_id, downscale)
+    pinned = sample.pixels.pin_memory()
+    with torch.cuda.stream(stream):
+        pixels = pinned.to(device=device, dtype=dtype, non_blocking=True)
+        ready = stream.record_event()
+    return replace(sample, pixels=pixels), ready
 
 
 @torch.no_grad()

@@ -91,6 +91,12 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
         help="Steps after which resolution doubles. Pass without values to disable.",
     )
     parser.add_argument(
+        "--prefetch-gpu",
+        action=argparse.BooleanOptionalAction,
+        default=training_defaults.prefetch_gpu,
+        help="Prefetch one training image ahead on CUDA.",
+    )
+    parser.add_argument(
         "--lambda-dssim",
         type=unit_float,
         default=training_defaults.lambda_dssim,
@@ -204,6 +210,7 @@ def run(args: argparse.Namespace) -> int:
         sh_degree_interval=args.sh_degree_interval,
         image_downscale=args.image_downscale,
         resolution_warmup_steps=tuple(args.resolution_warmup_steps),
+        prefetch_gpu=args.prefetch_gpu,
         output_path=args.output_path,
         show_progress=args.progress,
         save_interval=args.save_interval,
