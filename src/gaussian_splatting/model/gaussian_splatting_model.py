@@ -403,6 +403,19 @@ class GaussianSplattingModel(nn.Module):
             ValueError: If parameter devices or dtypes differ.
             RuntimeError: If parameter shapes are not aligned.
         """
+        return cls._from_parameter_state(
+            parameter_state, active_sh_degree=active_sh_degree, copy_parameters=True
+        )
+
+    @classmethod
+    def _from_parameter_state(
+        cls,
+        parameter_state: dict[str, torch.Tensor],
+        *,
+        active_sh_degree: int,
+        copy_parameters: bool,
+    ) -> "GaussianSplattingModel":
+        """Validate parameter tensors and optionally take ownership of their storage."""
         required_names = (
             "means",
             "sh_dc",
@@ -438,7 +451,10 @@ class GaussianSplattingModel(nn.Module):
         model.max_sh_degree = max_sh_degree
         model.set_active_sh_degree(active_sh_degree)
         for name, tensor in parameters.items():
-            setattr(model, name, nn.Parameter(tensor.detach().clone()))
+            value = tensor.detach()
+            if copy_parameters:
+                value = value.clone()
+            setattr(model, name, nn.Parameter(value))
         model.validate_parameter_shapes()
         return model
 
@@ -618,8 +634,12 @@ class GaussianSplattingModel(nn.Module):
             if camera_state is not None
             else None
         )
-        model = cls.from_parameter_state(
-            state_on_device, active_sh_degree=artifact["active_sh_degree"]
+        # Each CUDA upload owns independent storage. CPU tensors may share
+        # storage through the serialized checkpoint, so keep copying them.
+        model = cls._from_parameter_state(
+            state_on_device,
+            active_sh_degree=artifact["active_sh_degree"],
+            copy_parameters=destination_device.type == "cpu",
         )
         return model, camera
 
