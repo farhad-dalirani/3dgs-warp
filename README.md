@@ -137,6 +137,9 @@ gaussian-splatting inference --help
 
 See the [examples folder](examples/) for interactive and batch inference commands.
 
+To view or edit the trained scene in another tool, import the exported `model.ply`
+into a Gaussian Splat editor such as SuperSplat.
+
 ---
 
 ## Results
