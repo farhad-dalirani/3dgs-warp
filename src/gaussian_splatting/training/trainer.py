@@ -162,16 +162,19 @@ def train(
             if stopping:
                 break
 
-            if writer is not None and dataset.test_image_ids and (
-                iteration % config.eval_interval == 0 or final
+            if (
+                writer is not None
+                and dataset.test_image_ids
+                and (iteration % config.eval_interval == 0 or final)
             ):
                 metrics = evaluate_test_views(
                     dataset, model, renderer, config, should_stop
                 )
                 if metrics is not None:
-                    test_loss, psnr = metrics
+                    test_loss, psnr, ssim = metrics
                     writer.add_scalar("test/loss", test_loss, iteration)
                     writer.add_scalar("test/psnr", psnr, iteration)
+                    writer.add_scalar("test/ssim", ssim, iteration)
 
     optimizer.zero_grad(set_to_none=True)
     return completed_steps

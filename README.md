@@ -96,7 +96,7 @@ After training, the 3D Gaussian Splatting model is saved to the specified output
 
 Training saves the model. It also exports a Gaussian Splat PLY (for example, `model.ply` beside `model.pt`) for compatible viewers and editors.
 
-Morover, TensorBoard logs training metrics and evaluation results by default.
+TensorBoard logs training metrics by default. Held-out evaluation runs every N steps and at the final step. Set N with `--eval-interval`, which defaults to 1,000.
 
 ```bash
 tensorboard --logdir outputs/training/tensorboard

@@ -54,8 +54,28 @@ def l1_dssim_loss(
 
     if lambda_coef == 0.0:
         return l1_loss(image_pred, image_gt)
-    dssim = 1.0 - _structural_similarity(image_pred, image_gt)
-    return (1.0 - lambda_coef) * l1_loss(image_pred, image_gt) + lambda_coef * dssim
+    loss, _ = reconstruction_loss_and_ssim(image_gt, image_pred, lambda_coef)
+    return loss
+
+
+def reconstruction_loss_and_ssim(
+    image_gt: torch.Tensor, image_pred: torch.Tensor, lambda_coef: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return the reconstruction loss and SSIM from a single SSIM calculation.
+
+    Args:
+        image_gt: Validated ground-truth RGB batch of shape (N, 3, H, W).
+        image_pred: Predicted RGB batch matching the target.
+        lambda_coef: D-SSIM weight in [0, 1].
+
+    Returns:
+        Scalar reconstruction loss and mean SSIM, both tensor values.
+    """
+    ssim = _structural_similarity(image_pred, image_gt)
+    loss = l1_loss(image_pred, image_gt)
+    if lambda_coef != 0.0:
+        loss = (1.0 - lambda_coef) * loss + lambda_coef * (1.0 - ssim)
+    return loss, ssim
 
 
 def _structural_similarity(

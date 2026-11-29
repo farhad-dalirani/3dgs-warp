@@ -212,6 +212,7 @@ def test_training_writes_tensorboard_scalars(colmap_scene: Path) -> None:
         "train/image_downscale",
         "test/loss",
         "test/psnr",
+        "test/ssim",
         "learning_rate/means",
         "learning_rate/opacity_logits",
         "model/gaussians",
@@ -220,6 +221,7 @@ def test_training_writes_tensorboard_scalars(colmap_scene: Path) -> None:
     assert [event.step for event in events.Scalars("train/loss")] == [1, 2, 3]
     assert [event.step for event in events.Scalars("test/loss")] == [2, 3]
     assert events.Scalars("test/psnr")[-1].value > 0.0
+    assert -1.0 <= events.Scalars("test/ssim")[-1].value <= 1.0
 
 
 def test_inference_renders_held_out_colmap_view(colmap_scene: Path) -> None:
