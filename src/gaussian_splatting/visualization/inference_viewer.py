@@ -1,5 +1,3 @@
-"""Render novel views in response to a Viser client's camera movements."""
-
 import asyncio
 import logging
 from math import tan
@@ -14,7 +12,6 @@ from gaussian_splatting.inference import render_rgb
 from gaussian_splatting.model import GaussianSplattingModel
 from gaussian_splatting.renderer.renderer import Renderer
 from gaussian_splatting.utils.geometry import quaternion_to_rotation_matrix
-from gaussian_splatting.visualization.frame_png import FramePngEncoder
 from gaussian_splatting.visualization.frame_server import FrameServer
 
 
@@ -31,9 +28,7 @@ def camera_from_view(
     Returns:
         Pinhole camera with the source camera's aspect ratio.
     """
-    width, height = image_size
-    scale = max_size / max(width, height)
-    width, height = max(1, round(width * scale)), max(1, round(height * scale))
+    width, height = _view_size(image_size, max_size)
     focal_length = height / (2.0 * tan(handle.fov / 2.0))
     rotation = quaternion_to_rotation_matrix(
         torch.tensor(handle.wxyz, dtype=torch.float32)
@@ -51,23 +46,20 @@ def camera_from_view(
     )
 
 
-def _frame_image(url: str, width: int, height: int) -> str:
-    """Display a frame at its natural size."""
-    return (
-        f'<img src="{url}" alt="Gaussian splatting render" '
-        f'width="{width}" height="{height}" '
-        f'style="grid-area:1/1;width:{width}px;height:{height}px;'
-        'max-width:none;max-height:none;image-rendering:pixelated;user-select:none" '
-        'decoding="sync" draggable="false">'
-    )
+def _view_size(image_size: tuple[int, int], max_size: int) -> tuple[int, int]:
+    """Scale the source aspect ratio to the requested longest edge."""
+    width, height = image_size
+    scale = max_size / max(width, height)
+    return max(1, round(width * scale)), max(1, round(height * scale))
 
 
-def _frame_html(current: str, previous: str) -> str:
-    """Keep the cached previous PNG underneath the incoming PNG."""
+def _frame_html(url: str, width: int, height: int) -> str:
+    """Center a native-size canvas overlay without capturing camera controls."""
     return (
         '<div style="position:fixed;inset:0;display:grid;place-items:unsafe center;'
         'overflow:hidden;pointer-events:none;background:#181818">'
-        f"{previous}{current}"
+        f'<iframe src="{url}" title="Gaussian splatting render" tabindex="-1" '
+        f'width="{width}" height="{height}" style="border:0"></iframe>'
         "</div>"
     )
 
@@ -103,9 +95,8 @@ def serve_inference(
 
     server = viser.ViserServer(host="127.0.0.1", port=port, label="Gaussian Splatting")
     frame_server = FrameServer()
-    encoder = FramePngEncoder()
     render_lock = Lock()
-    workers: dict[int, asyncio.Task[None]] = {}
+    workers: dict[int, tuple[asyncio.Task[None], str]] = {}
     logger = logging.getLogger(__name__)
 
     def render_frame(camera: Camera) -> np.ndarray:
@@ -117,21 +108,21 @@ def serve_inference(
 
     @server.on_client_disconnect
     async def disconnect(client: viser.ClientHandle) -> None:
-        worker = workers.pop(client.client_id, None)
-        if worker is not None:
+        stream = workers.pop(client.client_id, None)
+        if stream is not None:
+            worker, token = stream
             worker.cancel()
-        frame_server.disconnect(client.client_id)
+            frame_server.disconnect(token)
 
     @server.on_client_connect
     async def connect(client: viser.ClientHandle) -> None:
         changed = asyncio.Event()
-        frame = client.gui.add_html(_frame_html("", ""))
+        token, url = frame_server.connect()
+        client.gui.add_html(_frame_html(url, *_view_size(image_size, max_size)))
 
         @client.camera.on_update
         async def camera_changed(_camera: viser.CameraHandle) -> None:
             changed.set()
-
-        pending: asyncio.Queue[np.ndarray] = asyncio.Queue(maxsize=1)
 
         async def render_updates() -> None:
             while True:
@@ -140,37 +131,11 @@ def serve_inference(
                 try:
                     camera = camera_from_view(client.camera, max_size, image_size)
                     pixels = await asyncio.to_thread(render_frame, camera)
-                    # Replace a frame the encoder has yet to start.
-                    if pending.full():
-                        pending.get_nowait()
-                        pending.task_done()
-                    pending.put_nowait(pixels)
+                    frame_server.publish(token, pixels)
                 except Exception:
                     logger.exception("Could not render client %s", client.client_id)
 
-        async def encode_updates() -> None:
-            previous = ""
-            while True:
-                pixels = await pending.get()
-                pending.task_done()
-                try:
-                    png = await asyncio.to_thread(encoder.encode, pixels)
-                    url = frame_server.publish(client.client_id, png)
-                    height, width = pixels.shape[:2]
-                    current = _frame_image(url, width, height)
-                    frame.content = _frame_html(current, previous)
-                    previous = current
-                except Exception:
-                    logger.exception(
-                        "Could not encode frame for client %s", client.client_id
-                    )
-
-        async def stream_frames() -> None:
-            async with asyncio.TaskGroup() as tasks:
-                tasks.create_task(render_updates())
-                tasks.create_task(encode_updates())
-
-        workers[client.client_id] = asyncio.create_task(stream_frames())
+        workers[client.client_id] = (asyncio.create_task(render_updates()), token)
         changed.set()
 
     try:

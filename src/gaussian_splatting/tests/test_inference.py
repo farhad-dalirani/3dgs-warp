@@ -1,16 +1,15 @@
-from io import BytesIO
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import numpy as np
+import pytest
 import torch
-from PIL import Image
 
-from gaussian_splatting.visualization.frame_png import FramePngEncoder
 from gaussian_splatting.visualization.frame_server import FrameServer
 from gaussian_splatting.visualization.inference_viewer import (
     _frame_html,
-    _frame_image,
     camera_from_view,
 )
 
@@ -53,27 +52,47 @@ def test_viewer_renders_requested_size_even_if_window_is_smaller() -> None:
 
 
 def test_viewer_frame_preserves_pixels_and_intrinsic_dimensions() -> None:
-    pixels = np.arange(18, dtype=np.uint8).reshape(2, 3, 3)
-    encoder = FramePngEncoder()
+    """Serve the most recent RGB frame without changing its bytes."""
+    pixels = np.arange(18, dtype=np.uint8).reshape(2, 3, 3)[:, ::-1]
     server = FrameServer()
     try:
-        url = server.publish(1, encoder.encode(pixels))
+        token, url = server.connect()
+        server.publish(token, np.zeros_like(pixels))
+        server.publish(token, pixels)
         with urlopen(url, timeout=2) as response:
-            assert response.headers.get_content_type() == "image/png"
-            assert "immutable" in response.headers["Cache-Control"]
-            with Image.open(BytesIO(response.read())) as image:
-                np.testing.assert_array_equal(np.asarray(image), pixels)
+            assert response.headers.get_content_type() == "text/html"
+            assert b"<canvas " in response.read()
+        with urlopen(f"{url}frame?1", timeout=2) as response:
+            assert response.headers.get_content_type() == "application/octet-stream"
+            assert response.headers["X-Frame-Sequence"] == "2"
+            assert response.headers["X-Frame-Width"] == "3"
+            assert response.headers["X-Frame-Height"] == "2"
+            assert response.read() == pixels.tobytes()
+        server.disconnect(token)
+        with pytest.raises(HTTPError) as error:
+            urlopen(f"{url}frame?2", timeout=2)
+        assert error.value.code == 404
     finally:
         server.stop()
 
-    html = _frame_image(url, width=3, height=2)
+
+def test_viewer_frame_request_waits_for_new_pixels() -> None:
+    """Return a newly published frame to a browser waiting for an update."""
+    server = FrameServer()
+    try:
+        token, url = server.connect()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            response = pool.submit(urlopen, f"{url}frame?", timeout=2)
+            server.publish(token, np.array([[[20, 40, 60]]], dtype=np.uint8))
+            with response.result(timeout=2) as frame:
+                assert frame.read() == bytes([20, 40, 60])
+    finally:
+        server.stop()
+
+
+def test_viewer_canvas_overlay_preserves_input_and_size() -> None:
+    """Keep the canvas at its native size and let input reach Viser."""
+    html = _frame_html("/stream/", 3, 2)
+    assert '<iframe src="/stream/"' in html
     assert 'width="3" height="2"' in html
-    assert "image-rendering:pixelated" in html
-
-
-def test_viewer_draws_previous_frame_beneath_current_frame() -> None:
-    previous = _frame_image("/previous.png", 3, 2)
-    current = _frame_image("/current.png", 3, 2)
-    html = _frame_html(current, previous)
-    assert html.index(previous) < html.index(current)
-    assert "background:#181818" in html
+    assert "pointer-events:none" in html

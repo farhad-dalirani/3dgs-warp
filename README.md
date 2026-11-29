@@ -116,8 +116,9 @@ Open a trained 3DGS model in the interactive Viser viewer:
 gaussian-splatting inference outputs/training/model.pt /path/to/scene
 ```
 
-Open the localhost URL printed by the command. The viewer centers a lossless PNG at its native size
-with pixelated scaling. The longest edge defaults to 1280 pixels and can be set with
+Open the localhost URL printed by the command. The viewer streams lossless raw RGB
+frames and displays them at their native size. A 1920 × 1080 frame uses 6.22 MB
+of local loopback traffic. The longest edge defaults to 1280 pixels and can be set with
 `--max-view-size`. The other dimension follows the starting scene camera's aspect ratio.
 Frames larger than the window are clipped.
 
