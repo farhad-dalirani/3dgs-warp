@@ -167,6 +167,70 @@ def _tile_conic_distance(a: float, b: float, c: float, x: float, y: float) -> fl
     return a * x * x + 2.0 * b * x * y + c * y * y
 
 
+@wp.func
+def _tile_reaches_alpha_cutoff(
+    mean: wp.vec2,
+    conic: wp.vec3,
+    opacity: float,
+    tile_x: int,
+    tile_y: int,
+    width: int,
+    height: int,
+    tile_size: int,
+    cutoff: float,
+) -> bool:
+    """Decide whether a Gaussian could reach the alpha cutoff in a tile.
+
+    For positive-definite conics, the peak is at the Gaussian center if it
+    lies in the tile. Otherwise, the minimum quadratic distance occurs
+    along an edge of the rectangle enclosing the tile's pixel centers.
+    A float32 roundoff margin makes the estimated peak conservative.
+
+    Args:
+        mean: Projected Gaussian center in (x, y) pixel coordinates.
+        conic: Packed inverse covariance entries (a, b, c).
+        opacity: Activated Gaussian opacity.
+        tile_x: Tile column in the image grid.
+        tile_y: Tile row in the image grid.
+        width: Image width in pixels.
+        height: Image height in pixels.
+        tile_size: Tile edge length in pixels.
+        cutoff: Alpha threshold with the caller's safety margin applied.
+
+    Returns:
+        True if the overlap should be kept for per-pixel evaluation.
+    """
+    if opacity < cutoff:
+        return False
+
+    x = tile_x * tile_size
+    y = tile_y * tile_size
+    lo_x = float(x) - mean[0]
+    hi_x = float(wp.min(x + tile_size - 1, width - 1)) - mean[0]
+    lo_y = float(y) - mean[1]
+    hi_y = float(wp.min(y + tile_size - 1, height - 1)) - mean[1]
+    if lo_x <= 0.0 and hi_x >= 0.0 and lo_y <= 0.0 and hi_y >= 0.0:
+        return True
+
+    a, b, c = conic[0], conic[1], conic[2]
+    if a <= 0.0 or c <= 0.0 or a * c <= b * b:
+        return True
+
+    left = _tile_conic_distance(a, b, c, lo_x, wp.clamp(-b * lo_x / c, lo_y, hi_y))
+    right = _tile_conic_distance(a, b, c, hi_x, wp.clamp(-b * hi_x / c, lo_y, hi_y))
+    top = _tile_conic_distance(a, b, c, wp.clamp(-b * lo_y / a, lo_x, hi_x), lo_y)
+    bottom = _tile_conic_distance(a, b, c, wp.clamp(-b * hi_y / a, lo_x, hi_x), hi_y)
+    distance = wp.min(wp.min(left, right), wp.min(top, bottom))
+    max_x = wp.max(wp.abs(lo_x), wp.abs(hi_x))
+    max_y = wp.max(wp.abs(lo_y), wp.abs(hi_y))
+    # Account for cancellation in the float32 conic evaluation near the cutoff.
+    roundoff = 1.0e-4 * _tile_conic_distance(a, wp.abs(b), c, max_x, max_y)
+    if wp.isfinite(distance) and wp.isfinite(roundoff):
+        peak = opacity * wp.exp(-0.5 * wp.max(0.0, distance - roundoff))
+        return not (peak < cutoff)
+    return True
+
+
 @wp.kernel(enable_backward=False)
 def _tile_passes_alpha_cutoff_wp(
     means: wp.array(dtype=wp.vec2),
@@ -208,40 +272,18 @@ def _tile_passes_alpha_cutoff_wp(
     """
     index = wp.tid()
     row = projected_rows[index]
-    opacity = opacities[row]
-    keep[index] = True
-    if opacity < cutoff:
-        keep[index] = False
-        return
-
     tile = int(tiles[index])
-    x = (tile % tile_cols) * tile_size
-    y = (tile // tile_cols) * tile_size
-    mean = means[row]
-    lo_x = float(x) - mean[0]
-    hi_x = float(wp.min(x + tile_size - 1, width - 1)) - mean[0]
-    lo_y = float(y) - mean[1]
-    hi_y = float(wp.min(y + tile_size - 1, height - 1)) - mean[1]
-    if lo_x <= 0.0 and hi_x >= 0.0 and lo_y <= 0.0 and hi_y >= 0.0:
-        return
-
-    conic = conics[row]
-    a, b, c = conic[0], conic[1], conic[2]
-    if a <= 0.0 or c <= 0.0 or a * c <= b * b:
-        return
-
-    left = _tile_conic_distance(a, b, c, lo_x, wp.clamp(-b * lo_x / c, lo_y, hi_y))
-    right = _tile_conic_distance(a, b, c, hi_x, wp.clamp(-b * hi_x / c, lo_y, hi_y))
-    top = _tile_conic_distance(a, b, c, wp.clamp(-b * lo_y / a, lo_x, hi_x), lo_y)
-    bottom = _tile_conic_distance(a, b, c, wp.clamp(-b * hi_y / a, lo_x, hi_x), hi_y)
-    distance = wp.min(wp.min(left, right), wp.min(top, bottom))
-    max_x = wp.max(wp.abs(lo_x), wp.abs(hi_x))
-    max_y = wp.max(wp.abs(lo_y), wp.abs(hi_y))
-    # Account for cancellation in the float32 conic evaluation near the cutoff.
-    roundoff = 1.0e-4 * _tile_conic_distance(a, wp.abs(b), c, max_x, max_y)
-    if wp.isfinite(distance) and wp.isfinite(roundoff):
-        peak = opacity * wp.exp(-0.5 * wp.max(0.0, distance - roundoff))
-        keep[index] = not (peak < cutoff)
+    keep[index] = _tile_reaches_alpha_cutoff(
+        means[row],
+        conics[row],
+        opacities[row],
+        tile % tile_cols,
+        tile // tile_cols,
+        width,
+        height,
+        tile_size,
+        cutoff,
+    )
 
 
 def alpha_relevant_tile_overlaps_cuda(
@@ -479,6 +521,233 @@ def build_tile_keys_cuda(
             stream=stream,
         )
     return keys, projected_rows
+
+
+@wp.kernel(enable_backward=False)
+def _mark_filtered_overlaps_wp(
+    rectangles: wp.array2d[wp.int32],
+    candidate_offsets: wp.array[wp.int64],
+    candidate_counts: wp.array[wp.int64],
+    means: wp.array(dtype=wp.vec2),
+    conics: wp.array(dtype=wp.vec3),
+    opacities: wp.array(dtype=wp.float32),
+    width: int,
+    height: int,
+    tile_size: int,
+    cutoff: float,
+    keep: wp.array(dtype=wp.bool),
+    survivor_counts: wp.array(dtype=wp.int64),
+):
+    """Record each cutoff decision once and count survivors per Gaussian.
+
+    One thread visits its Gaussian's rectangular coverage in row-major
+    tile order. Its mask span starts at candidate_offsets[row] minus
+    candidate_counts[row].
+
+    Args:
+        rectangles: Inclusive (left, top, right, bottom) tile bounds.
+        candidate_offsets: Inclusive prefix sum of unfiltered overlap counts.
+        candidate_counts: Unfiltered overlap count for each projected row.
+        means: One projected pixel center per row.
+        conics: One packed inverse covariance per row.
+        opacities: One activated opacity per row.
+        width: Image width in pixels.
+        height: Image height in pixels.
+        tile_size: Tile edge length in pixels.
+        cutoff: Alpha threshold with the caller's safety margin applied.
+        keep: Writable boolean array with one entry per candidate overlap.
+        survivor_counts: Writable int64 count of accepted overlaps per row.
+    """
+    row = wp.tid()
+    candidate_count = candidate_counts[row]
+    count = wp.int64(0)
+    if candidate_count != wp.int64(0):
+        position = candidate_offsets[row] - candidate_count
+        mean = means[row]
+        conic = conics[row]
+        opacity = opacities[row]
+        for y in range(rectangles[row, 1], rectangles[row, 3] + 1):
+            for x in range(rectangles[row, 0], rectangles[row, 2] + 1):
+                passed = _tile_reaches_alpha_cutoff(
+                    mean, conic, opacity, x, y, width, height, tile_size, cutoff
+                )
+                keep[position] = passed
+                count += wp.int64(passed)
+                position += wp.int64(1)
+    survivor_counts[row] = count
+
+
+@wp.kernel(enable_backward=False)
+def _emit_filtered_tile_keys_wp(
+    rectangles: wp.array2d[wp.int32],
+    candidate_offsets: wp.array[wp.int64],
+    candidate_counts: wp.array[wp.int64],
+    keep: wp.array(dtype=wp.bool),
+    survivor_offsets: wp.array[wp.int64],
+    survivor_counts: wp.array[wp.int64],
+    depth_bits: wp.array[wp.int32],
+    tile_cols: int,
+    keys: wp.array[wp.int64],
+    projected_rows: wp.array[wp.int64],
+):
+    """Write surviving tile keys and Gaussian rows in candidate order.
+
+    The saved mask determines which entries are written. Each thread
+    starts at survivor_offsets[row] minus survivor_counts[row], so the
+    writes occupy exactly the span reserved by the counting pass.
+
+    Args:
+        rectangles: Inclusive (left, top, right, bottom) tile bounds.
+        candidate_offsets: Inclusive prefix sum of unfiltered overlap counts.
+        candidate_counts: Unfiltered overlap count for each projected row.
+        keep: Saved cutoff decision for each candidate overlap.
+        survivor_offsets: Inclusive prefix sum of accepted overlap counts.
+        survivor_counts: Accepted overlap count for each projected row.
+        depth_bits: Positive float32 camera depths reinterpreted as int32.
+        tile_cols: Number of columns in the tile grid.
+        keys: Writable int64 array with tile ID above the 32 depth bits.
+        projected_rows: Writable int64 array of projected Gaussian row IDs.
+    """
+    row = wp.tid()
+    count = survivor_counts[row]
+    if count == wp.int64(0):
+        return
+    position = candidate_offsets[row] - candidate_counts[row]
+    output = survivor_offsets[row] - count
+    depth = wp.int64(depth_bits[row]) & wp.int64(0xFFFFFFFF)
+    for y in range(rectangles[row, 1], rectangles[row, 3] + 1):
+        for x in range(rectangles[row, 0], rectangles[row, 2] + 1):
+            if keep[position]:
+                tile_id = wp.int64(y * tile_cols + x)
+                keys[output] = (tile_id << wp.int64(32)) | depth
+                projected_rows[output] = wp.int64(row)
+                output += wp.int64(1)
+            position += wp.int64(1)
+
+
+@torch.no_grad()
+def build_filtered_tile_keys_cuda(
+    means: torch.Tensor,
+    radii: torch.Tensor,
+    depths: torch.Tensor,
+    valid: torch.Tensor,
+    conics: torch.Tensor,
+    opacities: torch.Tensor,
+    width: int,
+    height: int,
+    tile_size: int,
+    minimum_alpha: float,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Emit packed keys only for CUDA tile overlaps that pass the cutoff.
+
+    Build rectangular bounds, then evaluate the cutoff once per candidate.
+    Counting and writing share a byte-sized mask even for large footprints.
+    Both prefix sums are read at their final offset to allocate exact-size
+    buffers. Warp launches use the current PyTorch CUDA stream.
+
+    Args:
+        means: Float32 projected centers with shape (N, 2).
+        radii: Float32 three-sigma radii with shape (N,).
+        depths: Positive float32 camera depths with shape (N,).
+        valid: Bool covariance validity mask with shape (N,).
+        conics: Float32 packed inverse covariances with shape (N, 3).
+        opacities: Activated float32 opacities with shape (N,) or (N, 1).
+        width: Image width in pixels.
+        height: Image height in pixels.
+        tile_size: Tile edge length in pixels.
+        minimum_alpha: Rasterizer cutoff, reduced slightly for roundoff.
+
+    Returns:
+        Packed int64 tile/depth keys and int64 projected row IDs in
+        Gaussian and row-major tile order, followed by the unfiltered
+        rectangular overlap counts used by densification.
+    """
+    count = means.shape[0]
+    if count == 0:
+        empty = means.new_empty(0, dtype=torch.int64)
+        return empty, empty, empty
+    cols, rows = tile_grid_size(width, height, tile_size)
+    wp.init()
+    stream = warp_stream_for_tensor(means)
+    device = wp.device_from_torch(means.device)
+    rectangles = means.new_empty((count, 4), dtype=torch.int32)
+    candidate_counts = means.new_empty(count, dtype=torch.int64)
+    rect_array = wp.from_torch(rectangles, requires_grad=False)
+    count_array = wp.from_torch(candidate_counts, requires_grad=False)
+    wp.launch(
+        _count_tile_overlaps_wp,
+        dim=count,
+        inputs=[
+            wp.from_torch(means, requires_grad=False),
+            wp.from_torch(radii, requires_grad=False),
+            wp.from_torch(valid, requires_grad=False),
+            cols,
+            rows,
+            tile_size,
+        ],
+        outputs=[rect_array, count_array],
+        device=device,
+        stream=stream,
+        record_tape=False,
+    )
+    candidate_offsets = candidate_counts.cumsum(0)
+    candidate_total = int(candidate_offsets[-1].item())
+    if not candidate_total:
+        empty = means.new_empty(0, dtype=torch.int64)
+        return empty, empty, candidate_counts
+    candidate_offset_array = wp.from_torch(candidate_offsets, requires_grad=False)
+    keep = means.new_empty(candidate_total, dtype=torch.bool)
+    survivor_counts = torch.empty_like(candidate_counts)
+    keep_array = wp.from_torch(keep, requires_grad=False)
+    survivor_count_array = wp.from_torch(survivor_counts, requires_grad=False)
+    wp.launch(
+        _mark_filtered_overlaps_wp,
+        dim=count,
+        inputs=[
+            rect_array,
+            candidate_offset_array,
+            count_array,
+            wp.from_torch(means, dtype=wp.vec2, requires_grad=False),
+            wp.from_torch(conics, dtype=wp.vec3, requires_grad=False),
+            wp.from_torch(opacities.reshape(-1), requires_grad=False),
+            width,
+            height,
+            tile_size,
+            minimum_alpha * 0.999,
+        ],
+        outputs=[keep_array, survivor_count_array],
+        device=device,
+        stream=stream,
+        record_tape=False,
+    )
+    survivor_offsets = survivor_counts.cumsum(0)
+    keys = means.new_empty(int(survivor_offsets[-1].item()), dtype=torch.int64)
+    projected_rows = torch.empty_like(keys)
+    if keys.numel():
+        wp.launch(
+            _emit_filtered_tile_keys_wp,
+            dim=count,
+            inputs=[
+                rect_array,
+                candidate_offset_array,
+                count_array,
+                keep_array,
+                wp.from_torch(survivor_offsets, requires_grad=False),
+                survivor_count_array,
+                wp.from_torch(
+                    depths.contiguous().view(torch.int32), requires_grad=False
+                ),
+                cols,
+            ],
+            outputs=[
+                wp.from_torch(keys, requires_grad=False),
+                wp.from_torch(projected_rows, requires_grad=False),
+            ],
+            device=device,
+            stream=stream,
+            record_tape=False,
+        )
+    return keys, projected_rows, candidate_counts
 
 
 def gaussian_indices_by_tile(

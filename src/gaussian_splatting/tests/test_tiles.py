@@ -1,7 +1,13 @@
 import pytest
 import torch
 
-from gaussian_splatting.renderer.tiling import alpha_relevant_tile_overlaps_cuda
+from gaussian_splatting.renderer.footprints import splat_bounding_boxes
+from gaussian_splatting.renderer.sorting import pack_tile_depth_keys
+from gaussian_splatting.renderer.tiling import (
+    alpha_relevant_tile_overlaps_cuda,
+    build_filtered_tile_keys_cuda,
+    splat_tile_coordinates,
+)
 from gaussian_splatting.utils.tiles import (
     tile_coordinates_to_id,
     tile_grid_size,
@@ -119,3 +125,49 @@ def test_alpha_tile_cutoff_keeps_contributing_overlaps() -> None:
     )
 
     assert keep.tolist() == [True, True, False, False, True]
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+def test_filtered_tile_keys_reuse_cutoff_for_large_rectangles() -> None:
+    """Check exact keys and coverage for large, faint, and invalid footprints."""
+    width, height, tile_size = 65, 63, 8
+    means = torch.tensor([[32.0, 32.0], [64.0, 62.0], [18.0, 18.0]], device="cuda")
+    conics = torch.tensor([[0.025, 0.01, 0.03]] * 3, device="cuda")
+    radii = torch.tensor([40.0, 40.0, 4.0], device="cuda")
+    opacities = torch.tensor([0.5, 0.001, 0.9], device="cuda")
+    depths = torch.tensor([2.0, 1.0, 3.0], device="cuda")
+    valid = torch.tensor([True, True, False], device="cuda")
+    cutoff = 1 / 255
+    candidate = splat_tile_coordinates(
+        splat_bounding_boxes(means, radii),
+        width,
+        height,
+        tile_size,
+        valid_splats=valid,
+    )
+    x, y = candidate.coordinates.unbind(dim=1)
+    columns, _ = tile_grid_size(width, height, tile_size)
+    tiles = y * columns + x
+    keep = alpha_relevant_tile_overlaps_cuda(
+        means,
+        conics,
+        opacities,
+        tiles,
+        candidate.splat_indices,
+        width,
+        height,
+        tile_size,
+        cutoff,
+    )
+    keys, rows, coverage = build_filtered_tile_keys_cuda(
+        means, radii, depths, valid, conics, opacities, width, height, tile_size, cutoff
+    )
+
+    expected_rows = candidate.splat_indices[keep]
+    torch.testing.assert_close(
+        keys, pack_tile_depth_keys(tiles[keep], expected_rows, depths)
+    )
+    torch.testing.assert_close(rows, expected_rows)
+    torch.testing.assert_close(coverage, candidate.counts)
+    assert coverage[0].item() > 32
+    assert 0 < keys.numel() < coverage[0].item()

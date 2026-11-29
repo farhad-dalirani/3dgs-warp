@@ -27,7 +27,7 @@ from gaussian_splatting.renderer.sorting import (
     tile_ranges_from_sorted_ids,
 )
 from gaussian_splatting.renderer.tiling import (
-    alpha_relevant_tile_overlaps_cuda,
+    build_filtered_tile_keys_cuda,
     build_tile_keys_cuda,
     prepare_splat_tile_coverage,
 )
@@ -283,6 +283,25 @@ class Renderer:
                 tile_count_y,
                 self.tile_size,
             )
+        elif visible_means_px.is_cuda and self.minimum_alpha > 0.0:
+            radii_px = three_sigma_splat_radii_2d(largest_eigenvalues)
+            with torch.no_grad():
+                keys, projected_rows, coverage_counts = build_filtered_tile_keys_cuda(
+                    visible_means_px,
+                    radii_px,
+                    visible_depths_c,
+                    valid_splats,
+                    invert_covariances_2d(
+                        visible_covariances_px, validate_values=False
+                    ),
+                    opacities[global_gaussian_indices],
+                    camera.width,
+                    camera.height,
+                    self.tile_size,
+                    self.minimum_alpha,
+                )
+            if collect_stats:
+                stats_rows = coverage_counts.nonzero(as_tuple=True)[0]
         else:
             radii_px, _, covered_tiles = prepare_splat_tile_coverage(
                 means_px=visible_means_px,
@@ -295,26 +314,6 @@ class Renderer:
             tile_x, tile_y = covered_tiles.coordinates.unbind(dim=1)
             tile_ids = tile_y * tile_count_x + tile_x
             projected_rows = covered_tiles.splat_indices
-            if visible_means_px.is_cuda and self.minimum_alpha > 0.0:
-                if collect_stats:
-                    # Preserve the original visibility observations for density control.
-                    stats_rows = torch.nonzero(covered_tiles.counts, as_tuple=True)[0]
-                with torch.no_grad():
-                    keep = alpha_relevant_tile_overlaps_cuda(
-                        visible_means_px,
-                        invert_covariances_2d(
-                            visible_covariances_px, validate_values=False
-                        ),
-                        opacities[global_gaussian_indices],
-                        tile_ids,
-                        projected_rows,
-                        camera.width,
-                        camera.height,
-                        self.tile_size,
-                        self.minimum_alpha,
-                    ).nonzero(as_tuple=True)[0]
-                    tile_ids = tile_ids[keep]
-                    projected_rows = projected_rows[keep]
             keys = pack_tile_depth_keys(tile_ids, projected_rows, visible_depths_c)
 
         _sort_order, _sorted_tile_ids = sort_tile_depth_keys(
