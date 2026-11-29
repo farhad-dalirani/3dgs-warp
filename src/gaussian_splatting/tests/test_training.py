@@ -102,6 +102,7 @@ def test_training_cli_fits_and_saves_gaussians(
     )
 
     trained_model, _ = GaussianSplattingModel.load(output_path)
+    assert output_path.with_suffix(".ply").is_file()
     assert trained_model.active_sh_degree == 1
     assert trained_model.num_gaussians == (4 if adaptive_density else 2)
     assert torch.count_nonzero(trained_model.sh_rest) > 0

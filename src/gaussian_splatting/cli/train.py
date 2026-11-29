@@ -106,7 +106,7 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
         "--output-path",
         type=Path,
         default=training_defaults.output_path,
-        help="Path for the trained model artifact.",
+        help="Model output path. Training also exports a sibling PLY at the end.",
     )
     parser.add_argument(
         "--save-interval",
@@ -279,9 +279,15 @@ def run(args: argparse.Namespace) -> int:
         if completed > last_saved_step:
             model.save(config.output_path)
         if completed:
+            ply_path = config.output_path.with_suffix(".ply")
+            if ply_path == config.output_path:
+                ply_path = config.output_path.with_name(
+                    f"{config.output_path.name}.ply"
+                )
+            model.save_ply(ply_path)
             print(
                 f"Saved {model.num_gaussians} Gaussians at step {completed} "
-                f"to {config.output_path}"
+                f"to {config.output_path} and {ply_path}"
             )
         if stop_signal is not None:
             if not completed:

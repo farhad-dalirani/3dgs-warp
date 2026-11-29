@@ -2,6 +2,7 @@ from math import isqrt
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+import numpy as np
 import torch
 import torch.nn as nn
 
@@ -478,6 +479,97 @@ class GaussianSplattingModel(nn.Module):
                     },
                     temporary,
                 )
+            temporary_path.replace(destination)
+        finally:
+            temporary_path.unlink(missing_ok=True)
+
+    def save_ply(self, path: str | Path) -> None:
+        """Save the model in GraphDeco's binary Gaussian Splat PLY format.
+
+        Each Gaussian becomes one vertex with little-endian float32 fields
+        for its world-space center, zero-filled normals, spherical harmonic
+        coefficients, opacity logit, log scales, and raw quaternion in
+        (w, x, y, z) order. Readers apply the sigmoid to opacity, exponentiate
+        the scales, and normalize the quaternion.
+
+        The DC coefficients are stored in RGB order. Higher-order
+        coefficients are grouped by color channel with all configured bands
+        present. Coefficients above the active degree are written as zeros
+        so readers that enable all bands use the same active coefficients
+        as the model.
+
+        Args:
+            path: Destination PLY file. Missing parent directories are created.
+
+        Raises:
+            OSError: If creating directories, writing the file, or replacing
+                the destination fails.
+
+        Notes:
+            Parameters are transferred to the CPU in batches to limit
+            temporary memory. The destination is replaced atomically after
+            the entire file has been written.
+        """
+        destination = Path(path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        rest_count = self.sh_rest.shape[1]
+        active_rest_count = sh_coefficient_count(self.active_sh_degree) - 1
+        properties = [
+            "x",
+            "y",
+            "z",
+            "nx",
+            "ny",
+            "nz",
+            *(f"f_dc_{i}" for i in range(3)),
+            *(f"f_rest_{i}" for i in range(3 * rest_count)),
+            "opacity",
+            *(f"scale_{i}" for i in range(3)),
+            *(f"rot_{i}" for i in range(4)),
+        ]
+        header = [
+            "ply",
+            "format binary_little_endian 1.0",
+            f"element vertex {self.num_gaussians}",
+            *(f"property float {name}" for name in properties),
+            "end_header",
+        ]
+        temporary = NamedTemporaryFile(
+            mode="wb",
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            delete=False,
+        )
+        temporary_path = Path(temporary.name)
+        try:
+            with temporary:
+                temporary.write(("\n".join(header) + "\n").encode("ascii"))
+                batch_size = 65536
+                for start in range(0, self.num_gaussians, batch_size):
+                    stop = min(start + batch_size, self.num_gaussians)
+                    rows = slice(start, stop)
+                    vertices = np.zeros((stop - start, len(properties)), dtype="<f4")
+                    vertices[:, :3] = self.means[rows].detach().float().cpu().numpy()
+                    vertices[:, 6:9] = (
+                        self.sh_dc[rows, 0].detach().float().cpu().numpy()
+                    )
+                    rest = vertices[:, 9 : 9 + 3 * rest_count].reshape(
+                        len(vertices), 3, rest_count
+                    )
+                    active = (
+                        self.sh_rest[rows, :active_rest_count].detach().float().cpu()
+                    )
+                    rest[:, :, :active_rest_count] = active.transpose(1, 2).numpy()
+                    vertices[:, -8:-7] = (
+                        self.opacity_logits[rows].detach().float().cpu().numpy()
+                    )
+                    vertices[:, -7:-4] = (
+                        self.log_scales[rows].detach().float().cpu().numpy()
+                    )
+                    vertices[:, -4:] = (
+                        self.quaternions[rows].detach().float().cpu().numpy()
+                    )
+                    temporary.write(memoryview(vertices).cast("B"))
             temporary_path.replace(destination)
         finally:
             temporary_path.unlink(missing_ok=True)

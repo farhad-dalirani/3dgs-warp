@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import BinaryIO
 
+import numpy as np
 import pytest
 import torch
 
@@ -120,3 +121,38 @@ def test_model_methods_round_trip_optional_camera(tmp_path) -> None:
     assert loaded_camera.cy == camera.cy
     torch.testing.assert_close(loaded_camera.rotation, camera.rotation)
     torch.testing.assert_close(loaded_camera.translation, camera.translation)
+
+
+def test_export_gaussian_splat_ply(tmp_path: Path) -> None:
+    """Verify the GraphDeco vertex layout and inactive SH handling."""
+    model = make_model()
+    model.set_active_sh_degree(1)
+    with torch.no_grad():
+        model.sh_rest.copy_(torch.arange(model.sh_rest.numel()).view_as(model.sh_rest))
+    path = tmp_path / "model.ply"
+    model.save_ply(path)
+
+    header, payload = path.read_bytes().split(b"end_header\n", 1)
+    lines = header.decode("ascii").splitlines()
+    assert lines[:3] == ["ply", "format binary_little_endian 1.0", "element vertex 2"]
+    names = [line.removeprefix("property float ") for line in lines[3:]]
+    vertices = np.frombuffer(payload, dtype=[(name, "<f4") for name in names])
+    assert len(vertices) == 2
+    np.testing.assert_array_equal(vertices["x"], model.means[:, 0].detach().numpy())
+    np.testing.assert_array_equal(
+        vertices["opacity"], model.opacity_logits[:, 0].detach().numpy()
+    )
+    np.testing.assert_array_equal(
+        vertices["scale_2"], model.log_scales[:, 2].detach().numpy()
+    )
+    np.testing.assert_array_equal(
+        vertices["rot_1"], model.quaternions[:, 1].detach().numpy()
+    )
+    for channel in range(3):
+        for coefficient in range(15):
+            field = vertices[f"f_rest_{channel * 15 + coefficient}"]
+            if coefficient < 3:
+                expected = model.sh_rest[:, coefficient, channel].detach().numpy()
+                np.testing.assert_array_equal(field, expected)
+            else:
+                np.testing.assert_array_equal(field, 0.0)
