@@ -94,7 +94,7 @@ gaussian-splatting train /path/to/scene --output-path outputs/training/model.pt
 
 After training, the 3D Gaussian Splatting model is saved to the specified output path. The saved model contains the learned 3D Gaussian positions, scales, rotations, opacities, and spherical harmonic color coefficients.
 
-By default, training saves the model only when it finishes or stops gracefully. It also exports a Gaussian Splat PLY (for example, `model.ply` beside `model.pt`) for compatible viewers and editors. Use `--save-interval 1000` to save `model.pt` after the first update and every 1,000 steps.
+Training saves the model. It also exports a Gaussian Splat PLY (for example, `model.ply` beside `model.pt`) for compatible viewers and editors.
 
 Morover, TensorBoard logs training metrics and evaluation results by default.
 
