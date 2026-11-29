@@ -19,8 +19,8 @@ The goal of **3DGS Warp** is to provide a clean, accessible, and extensible code
 0. Clone the repository and enter its directory
 
 ```bash
-git clone https://github.com/farhad-dalirani/3dgs-from-scratch-with-warp.git
-cd 3dgs-from-scratch-with-warp
+git clone https://github.com/farhad-dalirani/3dgs-warp.git
+cd 3dgs-warp
 ```
 
 1. Create a virtual environment
@@ -69,6 +69,12 @@ scene/
 ```
 
 If you only have input images, run COLMAP [3] first to generate the required SfM reconstruction.
+
+Activate the virtual environment before running the commands below.
+
+```bash
+source .venv/bin/activate
+```
 
 ### Visualize a Dataset
 
@@ -161,7 +167,7 @@ If you use this software in your work and would like to cite it, please use the 
   title        = {{3D Gaussian Splatting from Scratch with NVIDIA Warp}},
   year         = {2026},
   howpublished = {GitHub repository},
-  url          = {https://github.com/farhad-dalirani/3dgs-from-scratch-with-warp}
+  url          = {https://github.com/farhad-dalirani/3dgs-warp}
 }
 ```
 
