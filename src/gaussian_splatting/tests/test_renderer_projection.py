@@ -10,7 +10,7 @@ from gaussian_splatting.renderer.footprints import (
     three_sigma_splat_radii_2d,
 )
 from gaussian_splatting.renderer.projections import (
-    BuildAndProjectCovariances,
+    ProjectSelectedGaussians,
     ProjectWorldCovariances,
     project_cached_covariances_cuda,
     project_gaussian_covariances_camera_to_pixels,
@@ -722,22 +722,34 @@ def test_fused_build_and_project_matches_separate_kernels(rows: list[int]) -> No
     logs = (torch.randn(8, 3, device="cuda", generator=rng) * 0.2).requires_grad_()
     quats = torch.randn(8, 4, device="cuda", generator=rng).requires_grad_()
     indices = torch.tensor(rows, device="cuda", dtype=torch.int64)
-    xy = torch.randn(len(rows), 2, device="cuda", generator=rng)
+    xy = torch.randn(8, 2, device="cuda", generator=rng)
     means = torch.cat((xy, torch.full_like(xy[:, :1], 2.0)), dim=1).requires_grad_()
     rotation = torch.eye(3, device="cuda")
     focal = torch.tensor([13.0, 14.0], device="cuda")
     tan_half_fov = torch.tensor([0.4, 0.5], device="cuda")
-    camera_inputs = (means, rotation, focal, tan_half_fov, 1.3, 0.3)
+    principal = torch.tensor([8.0, 9.0], device="cuda")
+    selected = means[indices]
+    camera_inputs = (selected, rotation, focal, tan_half_fov, 1.3, 0.3)
     world = build_covariance_from_parameters(
         logs, quats, validate_values=False, gaussian_indices=indices
     )
     expected = ProjectWorldCovariances.apply(world, *camera_inputs)
-    actual = BuildAndProjectCovariances.apply(logs, quats, indices, *camera_inputs)
+    actual, pixels, depths = ProjectSelectedGaussians.apply(
+        logs, quats, indices, means, rotation, focal, principal, tan_half_fov, 1.3, 0.3
+    )
+    expected_pixels = selected[:, :2] / selected[:, 2:] * focal + principal
+    torch.testing.assert_close(pixels, expected_pixels)
+    torch.testing.assert_close(depths, selected[:, 2])
     torch.testing.assert_close(actual, expected)
 
     upstream = torch.randn(actual.shape, device="cuda", generator=rng)
     inputs = (logs, quats, means)
-    expected_grads = torch.autograd.grad(expected, inputs, upstream)
-    actual_grads = torch.autograd.grad(actual, inputs, upstream)
+    upstream_pixels = torch.randn(pixels.shape, device="cuda", generator=rng)
+    expected_grads = torch.autograd.grad(
+        (expected, expected_pixels), inputs, (upstream, upstream_pixels)
+    )
+    actual_grads = torch.autograd.grad(
+        (actual, pixels), inputs, (upstream, upstream_pixels)
+    )
     for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=True):
         torch.testing.assert_close(actual_grad, expected_grad, atol=5e-5, rtol=5e-5)

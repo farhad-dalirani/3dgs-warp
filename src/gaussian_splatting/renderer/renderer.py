@@ -12,7 +12,7 @@ from gaussian_splatting.renderer.footprints import (
     three_sigma_splat_radii_2d,
 )
 from gaussian_splatting.renderer.projections import (
-    BuildAndProjectCovariances,
+    ProjectSelectedGaussians,
     ProjectWorldCovariances,
     project_cached_covariances_cuda,
     project_gaussian_covariances_camera_to_pixels,
@@ -165,12 +165,6 @@ class Renderer:
             means_c=all_means_c, validate_values=validate_values
         )
         grad_enabled = torch.is_grad_enabled()
-        visible_means_c = all_means_c[global_gaussian_indices]
-        # Project the surviving Gaussians into image space.
-        visible_means_px, visible_depths_c = project_gaussian_means_camera_to_pixels(
-            means_c=visible_means_c,
-            camera=camera,
-        )
         use_fused_projection = (
             all_means_w.is_cuda
             and all_means_w.dtype == torch.float32
@@ -180,18 +174,31 @@ class Renderer:
             )
         )
         if use_fused_projection and grad_enabled and not use_cached_covariances:
-            visible_covariances_px = BuildAndProjectCovariances.apply(
+            (
+                visible_covariances_px,
+                visible_means_px,
+                visible_depths_c,
+            ) = ProjectSelectedGaussians.apply(
                 gaussian_model.log_scales,
                 gaussian_model.quaternions,
                 global_gaussian_indices,
-                visible_means_c,
+                all_means_c,
                 camera.rotation,
                 camera.focal_length,
+                camera.principal_point,
                 camera.tan_half_fov,
                 self.guard_band_factor,
                 self.minimum_variance_px,
             )
         else:
+            visible_means_c = all_means_c[global_gaussian_indices]
+            # Project the surviving Gaussians into image space.
+            visible_means_px, visible_depths_c = (
+                project_gaussian_means_camera_to_pixels(
+                    means_c=visible_means_c,
+                    camera=camera,
+                )
+            )
             if world_covariances is None and all_means_w.is_cuda and grad_enabled:
                 visible_covariances_w = gaussian_model.compute_covariances_w(
                     validate_values=False,
