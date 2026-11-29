@@ -272,18 +272,7 @@ class Renderer:
         tile_count_x, tile_count_y = camera.tile_grid_size(self.tile_size)
         stats_rows = None
         opacities = gaussian_model.opacities
-        if not training_path and visible_means_px.is_cuda:
-            radii_px = three_sigma_splat_radii_2d(largest_eigenvalues)
-            keys, projected_rows = build_tile_keys_cuda(
-                visible_means_px,
-                radii_px,
-                visible_depths_c,
-                valid_splats,
-                tile_count_x,
-                tile_count_y,
-                self.tile_size,
-            )
-        elif visible_means_px.is_cuda and self.minimum_alpha > 0.0:
+        if visible_means_px.is_cuda and self.minimum_alpha > 0.0:
             radii_px = three_sigma_splat_radii_2d(largest_eigenvalues)
             with torch.no_grad():
                 keys, projected_rows, coverage_counts = build_filtered_tile_keys_cuda(
@@ -302,6 +291,17 @@ class Renderer:
                 )
             if collect_stats:
                 stats_rows = coverage_counts.nonzero(as_tuple=True)[0]
+        elif not training_path and visible_means_px.is_cuda:
+            radii_px = three_sigma_splat_radii_2d(largest_eigenvalues)
+            keys, projected_rows = build_tile_keys_cuda(
+                visible_means_px,
+                radii_px,
+                visible_depths_c,
+                valid_splats,
+                tile_count_x,
+                tile_count_y,
+                self.tile_size,
+            )
         else:
             radii_px, _, covered_tiles = prepare_splat_tile_coverage(
                 means_px=visible_means_px,
