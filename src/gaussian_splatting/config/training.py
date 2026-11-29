@@ -20,7 +20,7 @@ class TrainingConfig:
     output_path: Path = Path("outputs/training/model.pt")
     log_interval: int = 10
     show_progress: bool = True
-    save_interval: int | None = 1_000
+    save_interval: int | None = None
     tensorboard: bool = True
     tensorboard_log_dir: Path | None = None
     eval_interval: int = 1_000

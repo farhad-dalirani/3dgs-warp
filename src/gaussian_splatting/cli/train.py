@@ -113,7 +113,7 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
         type=optional_positive_int,
         default=training_defaults.save_interval,
         metavar="STEPS|none",
-        help="Save after the first update and every N steps. Use 'none' to disable.",
+        help="Save after the first update and every N steps. Defaults to 'none'.",
     )
     parser.add_argument(
         "--progress",
