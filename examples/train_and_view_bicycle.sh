@@ -8,6 +8,7 @@ gaussian-splatting train \
   --no-screen-space-pruning \
   --device cuda \
   --iterations 30000 \
+  --selective-adam-from-iter 15000 \
   --output-path outputs/bicycle/training/model.pt
 
 # Interactive inference

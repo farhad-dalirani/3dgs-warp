@@ -22,6 +22,7 @@ from gaussian_splatting.training.optimization import (
 )
 from gaussian_splatting.training.optimizer_state import reset_opacity
 from gaussian_splatting.training.samples import training_samples
+from gaussian_splatting.training.selective_adam import SelectiveAdam
 
 
 def train(
@@ -59,6 +60,7 @@ def train(
         dataset, optimization_config.scene_extent_multiplier
     )
     optimizer = create_optimizer(model, optimization_config, scene_extent)
+    selective_adam = isinstance(optimizer, SelectiveAdam)
     position_group = next(
         group for group in optimizer.param_groups if group["name"] == "means"
     )
@@ -94,6 +96,15 @@ def train(
                 break
             sample, downscale = next(samples)
 
+            if iteration == optimization_config.selective_adam_from_iter:
+                optimizer = SelectiveAdam.from_adam(optimizer)
+                selective_adam = True
+                position_group = next(
+                    group
+                    for group in optimizer.param_groups
+                    if group["name"] == "means"
+                )
+
             position_group["lr"] = position_learning_rate(
                 optimization_config, iteration, scene_extent
             )
@@ -103,12 +114,19 @@ def train(
             optimizer.zero_grad(set_to_none=True)
             if iteration == optimization_config.densify_until_iter:
                 density_stats = None
-            if density_stats is None:
-                prediction = renderer.render(sample.camera, model)
-            else:
+            visible_ids = None
+            if density_stats is not None:
                 prediction, screen_stats = renderer.render_with_stats(
                     sample.camera, model
                 )
+                if selective_adam:
+                    visible_ids = screen_stats.contributing_ids
+            elif selective_adam:
+                prediction, visible_ids = renderer.render_with_visibility(
+                    sample.camera, model
+                )
+            else:
+                prediction = renderer.render(sample.camera, model)
             loss = l1_dssim_loss(sample.pixels, prediction, config.lambda_dssim)
             loss.backward()
 
@@ -117,7 +135,11 @@ def train(
                 del screen_stats
 
             # Finish the update while gradients still refer to the old rows.
-            optimizer.step()
+            if visible_ids is None:
+                optimizer.step()
+            else:
+                optimizer.step(visible_ids=visible_ids)
+                del visible_ids
             if density_stats is not None:
                 if (
                     iteration > optimization_config.densify_from_iter

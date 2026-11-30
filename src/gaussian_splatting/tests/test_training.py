@@ -19,6 +19,7 @@ from gaussian_splatting.training.densification import (
 from gaussian_splatting.training.losses import l1_dssim_loss
 from gaussian_splatting.training.optimization import create_optimizer
 from gaussian_splatting.training.optimizer_state import reset_opacity
+from gaussian_splatting.training.selective_adam import SelectiveAdam
 
 
 @pytest.fixture
@@ -272,9 +273,11 @@ def test_inference_renders_held_out_colmap_view(colmap_scene: Path) -> None:
         ),
     ],
 )
+@pytest.mark.parametrize("selective", [False, True])
 def test_density_control_remaps_adam_rows_and_resets_opacity(
     screen_space_pruning: bool,
     device: str,
+    selective: bool,
 ) -> None:
     """Exercise cloning, splitting, opacity and size pruning, and Adam state."""
     means = torch.arange(18, dtype=torch.float32, device=device).reshape(6, 3)
@@ -292,11 +295,18 @@ def test_density_control_remaps_adam_rows_and_resets_opacity(
             "sh_rest": torch.zeros((6, 0, 3), device=device),
         }
     )
-    config = OptimizationConfig(screen_space_pruning=screen_space_pruning)
+    config = OptimizationConfig(
+        screen_space_pruning=screen_space_pruning, selective_adam=selective
+    )
     optimizer = create_optimizer(model, config, scene_extent=1.0)
-    assert optimizer.defaults["fused"] is (True if device == "cuda" else None)
+    assert optimizer.defaults["fused"] is (
+        True if device == "cuda" and not selective else None
+    )
     sum(parameter.sum() for parameter in model.parameters()).backward()
-    optimizer.step()
+    if selective:
+        optimizer.step(visible_ids=torch.arange(6, device=device))
+    else:
+        optimizer.step()
     saved_means = model.means.detach().clone()
     saved_moments = optimizer.state[model.means]["exp_avg"].clone()
     saved_step = optimizer.state[model.means]["step"].clone()
@@ -349,9 +359,15 @@ def test_density_control_remaps_adam_rows_and_resets_opacity(
 
     optimizer.zero_grad(set_to_none=True)
     sum(parameter.sum() for parameter in model.parameters()).backward()
-    optimizer.step()
+    if selective:
+        optimizer.step(visible_ids=torch.arange(model.num_gaussians, device=device))
+    else:
+        optimizer.step()
     for parameter in model.parameters():
-        assert optimizer.state[parameter]["step"] == 2
+        if selective and parameter.numel() == 0:
+            assert parameter not in optimizer.state
+        else:
+            assert optimizer.state[parameter]["step"] == 2
 
 
 def test_dssim_uses_zero_padded_local_statistics() -> None:
@@ -368,3 +384,74 @@ def test_dssim_uses_zero_padded_local_statistics() -> None:
     loss.backward()
     assert prediction.grad is not None
     assert torch.isfinite(prediction.grad).all()
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param(
+            "cuda",
+            marks=pytest.mark.skipif(
+                not torch.cuda.is_available(), reason="CUDA required"
+            ),
+        ),
+    ],
+)
+def test_selective_adam_skips_invisible_momentum(device: str) -> None:
+    """Match Adam for visible rows and freeze invisible rows with existing momentum."""
+    parameter = torch.nn.Parameter(torch.ones((2, 3), device=device))
+    reference = torch.nn.Parameter(parameter.detach().clone())
+    optimizer = SelectiveAdam([parameter])
+    dense = torch.optim.Adam([reference])
+    for ids in ([0, 1], [1]):
+        parameter.grad = torch.full_like(parameter, 2.5)
+        reference.grad = torch.zeros_like(reference)
+        reference.grad[ids] = parameter.grad[ids]
+        optimizer.step(visible_ids=torch.tensor(ids, device=device))
+        dense.step()
+        torch.testing.assert_close(parameter[ids], reference[ids])
+        if len(ids) == 2:
+            old_row = parameter[0].detach().clone()
+            old_moments = [
+                optimizer.state[parameter][key][0].clone()
+                for key in ("exp_avg", "exp_avg_sq")
+            ]
+    torch.testing.assert_close(parameter[0], old_row, rtol=0, atol=0)
+    for key, previous in zip(("exp_avg", "exp_avg_sq"), old_moments, strict=True):
+        torch.testing.assert_close(
+            optimizer.state[parameter][key][0], previous, rtol=0, atol=0
+        )
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param(
+            "cuda",
+            marks=pytest.mark.skipif(
+                not torch.cuda.is_available(), reason="CUDA required"
+            ),
+        ),
+    ],
+)
+def test_adam_switch_reuses_moments_and_continues_bias_correction(device: str) -> None:
+    """The switch keeps moments and matches Adam when all rows remain visible."""
+    parameter = torch.nn.Parameter(torch.ones((2, 3), device=device))
+    reference = torch.nn.Parameter(parameter.detach().clone())
+    adam = torch.optim.Adam([parameter], fused=device == "cuda")
+    dense = torch.optim.Adam([reference], fused=device == "cuda")
+    for opt, param in ((adam, parameter), (dense, reference)):
+        param.grad = torch.full_like(param, 2.5)
+        opt.step()
+    selective = SelectiveAdam.from_adam(adam)
+    state = selective.state[parameter]
+    assert state["step"].device.type == "cpu"
+    assert state["step"].item() == 1
+    for key in ("exp_avg", "exp_avg_sq"):
+        assert state[key] is adam.state[parameter][key]
+    selective.step(visible_ids=torch.arange(2, device=device))
+    dense.step()
+    torch.testing.assert_close(parameter, reference)
+    assert state["step"].item() == 2

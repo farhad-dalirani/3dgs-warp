@@ -7,6 +7,7 @@ gaussian-splatting train /home/faipc/datasets/MipNeRF-360-dataset/360_v2/counter
   --no-screen-space-pruning \
   --device cuda \
   --iterations 30000 \
+  --selective-adam-from-iter 15000 \
   --output-path outputs/counter/training/model.pt
 
 # Open the trained model in the interactive viewer.

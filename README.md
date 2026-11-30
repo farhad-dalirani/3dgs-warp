@@ -108,8 +108,12 @@ TensorBoard logs training metrics by default. Held-out evaluation runs every N s
 tensorboard --logdir outputs/training/tensorboard
 ```
 
-To customize the evaluation interval, disable monitoring, or configure other settings, run `gaussian-splatting train --help`.
-See the [examples folder](examples/) for scripts that train models and open them in the viewer.
+Run `gaussian-splatting train --help` for options such as switching to
+Selective Adam optimizer, changing the evaluation interval, disabling monitoring,
+and configuring other training settings, hyperparameters, and algorithms.
+
+See the [examples folder](examples/) for scripts that train models and open
+them in the viewer.
 
 
 ### Inference

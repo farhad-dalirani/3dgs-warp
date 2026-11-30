@@ -146,6 +146,19 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
         default=training_defaults.eval_interval,
         help="Steps between held-out evaluations when TensorBoard is enabled.",
     )
+    adam = parser.add_mutually_exclusive_group()
+    adam.add_argument(
+        "--selective-adam",
+        action=argparse.BooleanOptionalAction,
+        default=optimization_defaults.selective_adam,
+        help="Update Adam parameters and moments for Gaussians with tile coverage.",
+    )
+    adam.add_argument(
+        "--selective-adam-from-iter",
+        type=positive_int,
+        default=optimization_defaults.selective_adam_from_iter,
+        help="Switch from dense Adam to Selective Adam at this iteration.",
+    )
     density = parser.add_argument_group("adaptive density control")
     density.add_argument(
         "--adaptive-density",
@@ -221,6 +234,8 @@ def run(args: argparse.Namespace) -> int:
     )
     optimization_config = OptimizationConfig(
         adaptive_density=args.adaptive_density,
+        selective_adam=args.selective_adam,
+        selective_adam_from_iter=args.selective_adam_from_iter,
         densify_from_iter=args.densify_from_iter,
         densify_until_iter=args.densify_until_iter,
         densification_interval=args.densification_interval,

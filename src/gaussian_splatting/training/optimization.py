@@ -5,6 +5,7 @@ import torch
 from gaussian_splatting.config import OptimizationConfig
 from gaussian_splatting.data import ColmapDataset
 from gaussian_splatting.model import GaussianSplattingModel
+from gaussian_splatting.training.selective_adam import SelectiveAdam
 
 
 def compute_scene_extent(dataset: ColmapDataset, multiplier: float) -> float:
@@ -66,7 +67,7 @@ def create_optimizer(
     The means group starts at the initial position learning rate scaled by
     the scene extent. The spherical harmonics DC and higher-order groups,
     opacity logits, log scales, and quaternions use their configured rates.
-    CUDA models use PyTorch's fused Adam implementation.
+    CUDA models use fused Adam by default. Selective Adam is opt-in.
 
     Args:
         model: Gaussian splatting model whose parameters will be optimized.
@@ -84,11 +85,14 @@ def create_optimizer(
         ("log_scales", model.log_scales, config.scaling_lr),
         ("quaternions", model.quaternions, config.rotation_lr),
     )
-    return torch.optim.Adam(
+    optimizer_type = SelectiveAdam if config.selective_adam else torch.optim.Adam
+    return optimizer_type(
         [
             {"name": name, "params": [parameter], "lr": rate}
             for name, parameter, rate in parameter_groups
         ],
         eps=config.adam_epsilon,
-        fused=True if model.device.type == "cuda" else None,
+        fused=True
+        if model.device.type == "cuda" and not config.selective_adam
+        else None,
     )

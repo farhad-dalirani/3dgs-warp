@@ -24,9 +24,17 @@ class OptimizationConfig:
     percent_dense: float = 0.01
     opacity_reset_interval: int = 3_000
     screen_space_pruning: bool = True
+    selective_adam: bool = False
+    selective_adam_from_iter: int | None = None
 
     def __post_init__(self) -> None:
         """Validate the optimizer and density schedules."""
+        start = self.selective_adam_from_iter
+        if start is not None:
+            if type(start) is not int or start < 1:
+                raise ValueError("Selective Adam start must be a positive integer")
+            if self.selective_adam:
+                raise ValueError("Choose either immediate or scheduled Selective Adam")
         for name in (
             "position_lr_init",
             "position_lr_final",

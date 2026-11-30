@@ -35,12 +35,18 @@ from gaussian_splatting.renderer.tiling import (
 
 @dataclass(frozen=True)
 class ScreenSpaceStats:
-    """Projected means and footprints for Gaussians with tile coverage."""
+    """Projected means, radii, and row indices for a training render.
+
+    The density-control rows index the projected tensors and their
+    corresponding model rows. Contributing IDs index the model rows with
+    surviving tile entries used by rasterization.
+    """
 
     means_px: torch.Tensor
     visible_rows: torch.Tensor
     gaussian_ids: torch.Tensor
     radii_px: torch.Tensor
+    contributing_ids: torch.Tensor
 
 
 class Renderer:
@@ -123,7 +129,7 @@ class Renderer:
                 incompatible. CUDA rendering assumes finite model parameters
                 and skips synchronizing tensor-value checks.
         """
-        image, _ = self._render(
+        image, _, _ = self._render(
             camera,
             gaussian_model,
             collect_stats=False,
@@ -135,9 +141,28 @@ class Renderer:
         self, camera: Camera, gaussian_model: GaussianSplattingModel
     ) -> tuple[torch.Tensor, ScreenSpaceStats]:
         """Render RGB and retain projected-mean gradients for density control."""
-        image, stats = self._render(camera, gaussian_model, collect_stats=True)
+        image, stats, _ = self._render(camera, gaussian_model, collect_stats=True)
         assert stats is not None
         return image, stats
+
+    def render_with_visibility(
+        self, camera: Camera, gaussian_model: GaussianSplattingModel
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Render RGB and return the model rows used by rasterization.
+
+        Args:
+            camera: Camera defining the view and image dimensions.
+            gaussian_model: Model whose rows are projected and rasterized.
+
+        Returns:
+            The rendered RGB tensor and a one-dimensional int64 tensor of
+            unique model row IDs with surviving tile entries. The IDs live on
+            the model device and can be empty.
+        """
+        image, _, contributing_ids = self._render(
+            camera, gaussian_model, collect_stats=False
+        )
+        return image, contributing_ids
 
     def _render(
         self,
@@ -146,7 +171,7 @@ class Renderer:
         *,
         collect_stats: bool,
         world_covariances: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, ScreenSpaceStats | None]:
+    ) -> tuple[torch.Tensor, ScreenSpaceStats | None, torch.Tensor]:
         """Share the rendering pipeline with and without training statistics."""
         all_means_w = gaussian_model.means_w
         # CUDA intermediates are produced by the renderer itself. Skip value
@@ -349,6 +374,7 @@ class Renderer:
                 stats_rows,
                 global_gaussian_indices[stats_rows],
                 radii_px.detach()[stats_rows],
+                contributing_ids,
             )
 
         image = self.rasterizer(
@@ -361,7 +387,7 @@ class Renderer:
             sorted_opacities=opacities[contributing_ids],
             overlap_ids=overlap_rows[_sort_order].to(torch.int32),
         )
-        return image, stats
+        return image, stats, contributing_ids
 
     def rasterizer(
         self,
