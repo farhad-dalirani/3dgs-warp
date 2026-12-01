@@ -172,7 +172,27 @@ Training time is the wall-clock duration of the CLI command, including dataset l
 | **3DGS Warp Average** | — | **786.6** | 3,305,451 | **27.41** | 0.8129 | 0.06139 |
 | **Original 3DGS paper average (30,000 iterations)** | — | 2,493 | — | 27.21 | **0.815** | — |
 
-In the original paper *3D Gaussian Splatting for Real-Time Radiance Field Rendering*, Kerbl et al. (2023) report an average training time of 41 min 33 s per scene on an NVIDIA RTX A6000. The 3dgs-warp runs used an NVIDIA GeForce RTX 5090. [Table 1 and Section 7.2](https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/3d_gaussian_splatting_low.pdf#page=8)
+In the original paper *3D Gaussian Splatting for Real-Time Radiance Field Rendering*, Kerbl et al. (2023) report an average training time of 41 min 33 s per scene on an NVIDIA RTX A6000. The 3dgs-warp runs used an NVIDIA GeForce RTX 5090.
+
+
+Inference uses the same 30,000-iteration checkpoints on an NVIDIA GeForce RTX
+5090. Each measurement covers three passes over the held-out views after three
+warm-up frames. Timing includes rendering with cached world covariances and RGB
+readback to the CPU. PNG export and browser display are outside the timed region.
+The average weights each scene equally.
+
+| Scene | 720p (1280 × 720) FPS | Full HD (1920 × 1080) FPS | Original resolution | Original FPS |
+| --- | ---: | ---: | ---: | ---: |
+| Bicycle | 126.4 | 98.8 | 4946 × 3286 | 21.3 |
+| Bonsai | 284.4 | 184.0 | 3118 × 2078 | 78.0 |
+| Counter | 252.3 | 173.3 | 3115 × 2076 | 77.5 |
+| Flowers | 204.6 | 151.1 | 5025 × 3312 | 34.9 |
+| Garden | 121.3 | 101.3 | 5187 × 3361 | 30.2 |
+| Kitchen | 172.9 | 125.9 | 3115 × 2078 | 61.1 |
+| Room | 252.7 | 172.5 | 3114 × 2075 | 76.4 |
+| Stump | 183.1 | 136.2 | 4978 × 3300 | 23.7 |
+| Treehill | 195.1 | 142.9 | 5068 × 3326 | 22.4 |
+| **Average** | **199.2** | **142.9** | — | **47.3** |
 
 ---
 
