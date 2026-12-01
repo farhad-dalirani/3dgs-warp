@@ -83,8 +83,9 @@ def _structural_similarity(
 ) -> torch.Tensor:
     """Compute the mean structural similarity (SSIM) of RGB image batches.
 
-    Local statistics use a zero-padded 11 × 11 Gaussian window with a
+    Local statistics use a zero-padded 11 * 11 Gaussian window with a
     standard deviation of 1.5 and a fixed image data range of 1.0.
+    Separate vertical and horizontal convolutions apply the Gaussian window.
 
     Args:
         prediction: Predicted RGB images as a floating-point tensor of shape
@@ -99,10 +100,12 @@ def _structural_similarity(
     coordinates = torch.arange(-5, 6, device=prediction.device, dtype=prediction.dtype)
     gaussian = torch.exp(-0.5 * (coordinates / 1.5).square())
     gaussian = gaussian / gaussian.sum()
-    window = torch.outer(gaussian, gaussian).expand(3, 1, 11, 11).contiguous()
+    vertical = gaussian.view(1, 1, 11, 1).expand(3, 1, 11, 1).contiguous()
+    horizontal = gaussian.view(1, 1, 1, 11).expand(3, 1, 1, 11).contiguous()
 
     def local_mean(image: torch.Tensor) -> torch.Tensor:
-        return conv2d(image, window, padding=5, groups=3)
+        blurred = conv2d(image, vertical, padding=(5, 0), groups=3)
+        return conv2d(blurred, horizontal, padding=(0, 5), groups=3)
 
     mean_pred = local_mean(prediction)
     mean_target = local_mean(target)
