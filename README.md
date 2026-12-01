@@ -154,6 +154,26 @@ into a Gaussian Splat editor such as SuperSplat.
 
 ## Results
 
+The Mip-NeRF 360 benchmark uses 30,000 iterations per scene on a single NVIDIA GeForce RTX 5090 with the settings in the [example scripts](examples/). Indoor scenes use half-resolution images and outdoor scenes use quarter-resolution images, matching the [original 3D Gaussian Splatting benchmark script](https://github.com/graphdeco-inria/gaussian-splatting/blob/main/full_eval.py#L480-L489). The Graphdeco split holds out every eighth image in filename order.
+
+Training time is the wall-clock duration of the CLI command, including dataset loading, evaluation after every 1,000 training iterations, and model and PLY export. PSNR, SSIM, and reconstruction loss are averaged over held-out views at step 30,000. The average weights each scene equally.
+
+| Scene | Image scale | Training time (s) | Final Gaussians | PSNR (dB) ↑ | SSIM ↑ | Reconstruction loss ↓ |
+| --- | :---: | ---: | ---: | ---: | ---: | ---: |
+| Bicycle | 1/4 | 884.0 | 5,980,905 | 25.05 | 0.7565 | 0.07997 |
+| Bonsai | 1/2 | 699.0 | 1,280,563 | 32.17 | 0.9427 | 0.02321 |
+| Counter | 1/2 | 795.4 | 1,222,318 | 29.03 | 0.9095 | 0.03268 |
+| Flowers | 1/4 | 669.7 | 3,606,979 | 21.48 | 0.6022 | 0.12479 |
+| Garden | 1/4 | 938.4 | 5,690,138 | 27.34 | 0.8630 | 0.04939 |
+| Kitchen | 1/2 | 1,032.2 | 1,880,709 | 31.37 | 0.9286 | 0.02775 |
+| Room | 1/2 | 782.5 | 1,588,109 | 31.45 | 0.9208 | 0.02879 |
+| Stump | 1/4 | 633.9 | 4,829,683 | 26.36 | 0.7622 | 0.07436 |
+| Treehill | 1/4 | 644.7 | 3,669,656 | 22.44 | 0.6302 | 0.11158 |
+| **3DGS Warp Average** | — | **786.6** | 3,305,451 | **27.41** | 0.8129 | 0.06139 |
+| **Original 3DGS paper average (30,000 iterations)** | — | 2,493 | — | 27.21 | **0.815** | — |
+
+In the original paper *3D Gaussian Splatting for Real-Time Radiance Field Rendering*, Kerbl et al. (2023) report an average training time of 41 min 33 s per scene on an NVIDIA RTX A6000. The 3dgs-warp runs used an NVIDIA GeForce RTX 5090. [Table 1 and Section 7.2](https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/3d_gaussian_splatting_low.pdf#page=8)
+
 ---
 
 ## License
