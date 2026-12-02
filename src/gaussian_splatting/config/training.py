@@ -9,6 +9,8 @@ class TrainingConfig:
     Each completed warm-up milestone doubles the training resolution until
     images reach the requested base resolution. With prefetch_gpu enabled,
     CUDA training prepares and uploads one training image ahead.
+    Set crop_polish_steps to enable cropped updates after densification and
+    reserve that many final updates for full-frame training with fresh moments.
     """
 
     iterations: int = 30_000
@@ -25,6 +27,7 @@ class TrainingConfig:
     tensorboard_log_dir: Path | None = None
     eval_interval: int = 1_000
     prefetch_gpu: bool = True
+    crop_polish_steps: int | None = None
 
     @property
     def tensorboard_root(self) -> Path:
@@ -51,6 +54,11 @@ class TrainingConfig:
             raise ValueError("save_interval must be a positive integer or None")
         if not 0.0 <= self.lambda_dssim <= 1.0:
             raise ValueError("lambda_dssim must be in [0, 1]")
+        if self.crop_polish_steps is not None and (
+            type(self.crop_polish_steps) is not int
+            or not 0 <= self.crop_polish_steps < self.iterations
+        ):
+            raise ValueError("crop_polish_steps must be an integer in [0, iterations)")
         previous_step = 0
         for step in self.resolution_warmup_steps:
             if type(step) is not int or step <= previous_step:

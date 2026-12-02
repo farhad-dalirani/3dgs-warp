@@ -78,8 +78,34 @@ def reconstruction_loss_and_ssim(
     return loss, ssim
 
 
+def selected_tile_loss(
+    target: torch.Tensor,
+    prediction: torch.Tensor,
+    core: torch.Tensor,
+    tile_size: int,
+    lambda_coef: float,
+) -> torch.Tensor:
+    """Average L1 and the usual local SSIM over selected tile pixels.
+
+    The prediction must contain the five-pixel neighborhood around every
+    selected pixel. Tiles outside that neighborhood may be zero.
+    """
+    height, width = target.shape[-2:]
+    selected = core.repeat_interleave(tile_size, 0).repeat_interleave(tile_size, 1)[
+        :height, :width
+    ]
+    count = selected.sum() * prediction.shape[0]
+    error = ((prediction - target).abs() * selected).sum() / count
+    if lambda_coef == 0:
+        return error
+    similarity = _structural_similarity(prediction[None], target[None], selected)
+    return (1 - lambda_coef) * error + lambda_coef * (1 - similarity)
+
+
 def _structural_similarity(
-    prediction: torch.Tensor, target: torch.Tensor
+    prediction: torch.Tensor,
+    target: torch.Tensor,
+    selected: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Compute the mean structural similarity (SSIM) of RGB image batches.
 
@@ -91,6 +117,7 @@ def _structural_similarity(
             (N, 3, H, W) with values in [0, 1].
         target: Ground-truth RGB images with the same shape, dtype, device,
             and data range as prediction.
+        selected: Optional spatial mask for the pixels included in the mean.
 
     Returns:
         Scalar tensor containing SSIM averaged over the batch, channels,
@@ -121,4 +148,9 @@ def _structural_similarity(
     contrast = (2.0 * covariance + contrast_stabilizer) / (
         var_pred + var_target + contrast_stabilizer
     )
-    return (luminance * contrast).mean()
+    values = luminance * contrast
+    if selected is None:
+        return values.mean()
+    return (values * selected).sum() / (
+        selected.sum() * values.shape[0] * values.shape[1]
+    )

@@ -164,6 +164,39 @@ class Renderer:
         )
         return image, contributing_ids
 
+    def render_tile_region(
+        self,
+        camera: Camera,
+        gaussian_model: GaussianSplattingModel,
+        region: tuple[int, int, int, int],
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Render a tile-aligned rectangle using the original projection.
+
+        Args:
+            camera: Full-image camera, including its projection guard band.
+            gaussian_model: Gaussian model to rasterize.
+            region: Tile-aligned left, top, right, and bottom pixel bounds.
+                Right and bottom are exclusive and may end at the image edge.
+
+        Returns:
+            Regional RGB tensor and the unique contributing model row IDs.
+        """
+        left, top, right, bottom = region
+        tile = self.tile_size
+        if not (
+            0 <= left < right <= camera.width
+            and 0 <= top < bottom <= camera.height
+            and left % tile == 0
+            and top % tile == 0
+            and (right == camera.width or right % tile == 0)
+            and (bottom == camera.height or bottom % tile == 0)
+        ):
+            raise ValueError("Render region must follow the image tile boundaries")
+        image, _, ids = self._render(
+            camera, gaussian_model, collect_stats=False, region=region
+        )
+        return image, ids
+
     def _render(
         self,
         camera: Camera,
@@ -171,6 +204,7 @@ class Renderer:
         *,
         collect_stats: bool,
         world_covariances: torch.Tensor | None = None,
+        region: tuple[int, int, int, int] | None = None,
     ) -> tuple[torch.Tensor, ScreenSpaceStats | None, torch.Tensor]:
         """Share the rendering pipeline with and without training statistics."""
         all_means_w = gaussian_model.means_w
@@ -292,9 +326,18 @@ class Renderer:
             )
             valid_splats = None
 
+        image_width, image_height = camera.width, camera.height
+        if region is not None:
+            left, top, right, bottom = region
+            image_width, image_height = right - left, bottom - top
+            visible_means_px = visible_means_px - visible_means_px.new_tensor(
+                (left, top)
+            )
+
         # Calculate each splat's screen bounds and covered image tiles.
         largest_eigenvalues = largest_eigenvalues_2d(visible_covariances_px)
-        tile_count_x, tile_count_y = camera.tile_grid_size(self.tile_size)
+        tile_count_x = (image_width + self.tile_size - 1) // self.tile_size
+        tile_count_y = (image_height + self.tile_size - 1) // self.tile_size
         stats_rows = None
         opacities = gaussian_model.opacities
         if visible_means_px.is_cuda and self.minimum_alpha > 0.0:
@@ -309,8 +352,8 @@ class Renderer:
                         visible_covariances_px, validate_values=False
                     ),
                     opacities[global_gaussian_indices],
-                    camera.width,
-                    camera.height,
+                    image_width,
+                    image_height,
                     self.tile_size,
                     self.minimum_alpha,
                 )
@@ -331,8 +374,8 @@ class Renderer:
             radii_px, _, covered_tiles = prepare_splat_tile_coverage(
                 means_px=visible_means_px,
                 largest_eigenvalues=largest_eigenvalues,
-                image_width=camera.width,
-                image_height=camera.height,
+                image_width=image_width,
+                image_height=image_height,
                 tile_size=self.tile_size,
                 valid_splats=valid_splats,
             )
@@ -378,8 +421,8 @@ class Renderer:
             )
 
         image = self.rasterizer(
-            image_width=camera.width,
-            image_height=camera.height,
+            image_width=image_width,
+            image_height=image_height,
             tile_ranges=_tile_ranges,
             sorted_means_px=visible_means_px[contributing_rows],
             sorted_covariances_px=visible_covariances_px[contributing_rows],

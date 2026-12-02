@@ -1,13 +1,17 @@
 # Train on the quarter-resolution Treehill benchmark images.
+# The last 500 of the 25,500 iterations use full frames for polishing.
 gaussian-splatting train /home/faipc/datasets/MipNeRF-360-dataset/360_extra_scenes/treehill \
   --images-dir images_4 \
   --split-strategy graphdeco \
   --image-downscale 1 \
-  --resolution-warmup-steps \
-  --no-screen-space-pruning \
   --device cuda \
-  --iterations 30000 \
-  --selective-adam-from-iter 15000 \
+  --sparse-crop-training \
+  --iterations 25500 \
+  --resolution-warmup-steps 8500 \
+  --densify-until-iter 13000 \
+  --selective-adam-from-iter 13000 \
+  --no-screen-space-pruning \
+  --crop-polish-steps 500 \
   --output-path outputs/treehill/training/model.pt
 
 # Open the trained model in the interactive viewer.
