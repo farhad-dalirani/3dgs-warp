@@ -224,6 +224,17 @@ The average weights each scene equally.
 
 ---
 
+## What changed from the original 3DGS paper?
+
+- **Warp renderer.** We implement the original tile-sorted alpha compositing and its backward pass in NVIDIA Warp. Where practical, we replace PyTorch operations with custom Warp kernels and fuse operations to reduce kernel launches and memory traffic. The renderer also uses fused projection and GPU radix sorting. [1, 4]
+- **Tile culling.** Before sorting, we skip Gaussian–tile pairs whose maximum alpha is below the cutoff. This uses the same culling idea as StopThePop, with a conservative numerical margin. [5]
+- **Selective Adam.** The optional Warp optimizer follows the visible-row update rule used by gsplat and associated with Taming 3DGS. Our scheduled switch carries over Adam's moments and step counters. [6, 7]
+- **Resolution warm-up.** Training can start with smaller images and increase resolution at fixed milestones. This is similar to DashGaussian's progressive resolution idea. [8]
+- **Sparse-crop training.** After densification, our schedule cycles through tile-aligned crops, keeps neighboring pixels for D-SSIM, and mixes in full-frame updates. The sparse-crop examples finish with a short full-frame polish.
+- **Benchmark pruning.** The examples disable the reference implementation's screen-space size limit while retaining opacity and world-space size pruning. [9]
+
+---
+
 ## License
 Released under the MIT License. For used datasets, please check their respective licenses.
 
@@ -246,9 +257,13 @@ If you use this software in your work and would like to cite it, please use the 
 ---
 
 ## References
-```
-- Kerbl, B., Kopanas, G., Leimkühler, T. and Drettakis, G., 2023. 3d gaussian splatting for real-time radiance field rendering. ACM Trans. Graph., 42(4), pp.139-1.
-- Barron, J.T., Mildenhall, B., Verbin, D., Srinivasan, P.P. and Hedman, P., 2022, June. Mip-nerf 360: Unbounded anti-aliased neural radiance fields. In 2022 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) (pp. 5460-5469). IEEE.
-- Schonberger, J.L. and Frahm, J.M., 2016. Structure-from-motion revisited. In Proceedings of the IEEE conference on computer vision and pattern recognition (pp. 4104-4113).
-- Macklin, M. (2022) Warp: A High-performance Python Framework for GPU Simulation and Graphics [Software]. Available at: https://github.com/NVIDIA/warp.
-```
+
+1. Kerbl et al. (2023). [3D Gaussian Splatting for Real-Time Radiance Field Rendering](https://arxiv.org/abs/2308.04079). ACM Transactions on Graphics.
+2. Barron et al. (2022). [Mip-NeRF 360: Unbounded Anti-Aliased Neural Radiance Fields](https://jonbarron.info/mipnerf360/). CVPR.
+3. Schönberger and Frahm (2016). [Structure-from-Motion Revisited](https://openaccess.thecvf.com/content_cvpr_2016/html/Schonberger_Structure-From-Motion_Revisited_CVPR_2016_paper.html). CVPR.
+4. Macklin (2022). [NVIDIA Warp](https://github.com/NVIDIA/warp). Software.
+5. Radl et al. (2024). [StopThePop: Sorted Gaussian Splatting for View-Consistent Real-Time Rendering](https://arxiv.org/abs/2402.00525). ACM Transactions on Graphics.
+6. Mallick et al. (2024). [Taming 3DGS: High-Quality Radiance Fields with Limited Resources](https://arxiv.org/abs/2406.15643).
+7. gsplat contributors. [Selective Adam implementation](https://github.com/nerfstudio-project/gsplat/blob/main/gsplat/optimizers/selective_adam.py). Software.
+8. Chen et al. (2025). [DashGaussian: Optimizing 3D Gaussian Splatting in 200 Seconds](https://openaccess.thecvf.com/content/CVPR2025/html/Chen_DashGaussian_Optimizing_3D_Gaussian_Splatting_in_200_Seconds_CVPR_2025_paper.html). CVPR.
+9. GraphDeco. [3DGS reference implementation, densification and pruning](https://github.com/graphdeco-inria/gaussian-splatting/blob/main/scene/gaussian_model.py). Software.
