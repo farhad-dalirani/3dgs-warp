@@ -175,6 +175,7 @@ full-frame benchmark. The average weights each scene equally.
 | Stump | 1/4 | 387.86 | 4,373,605 | 26.603 | 0.768827 | 0.072283 |
 | Treehill | 1/4 | 363.04 | 3,110,686 | 22.480 | 0.628442 | 0.112058 |
 | **Average** | — | **409.61** | **2,661,494** | **27.177** | **0.809109** | **0.062687** |
+| **Original 3DGS paper average (30,000 iterations)** | — | 2,493 | — | 27.21 | 0.815 | — |
 
 Compared with the 30,000-iteration full-frame benchmark, this schedule reduced
 average training time from 786.63 s to 409.61 s (47.9%). Average held-out PSNR
