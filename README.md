@@ -109,11 +109,10 @@ tensorboard --logdir outputs/training/tensorboard
 ```
 
 Run `gaussian-splatting train --help` for options such as switching to
-Selective Adam optimizer, enabling sparse tile-based training, changing the evaluation interval, disabling monitoring,
+Selective Adam optimizer, changing the evaluation interval, disabling monitoring,
 and configuring other training settings, hyperparameters, and algorithms.
 
-The [sparse-crop examples](examples/sparse_crop/) and [full-frame examples](examples/full_frame/)
-train the nine benchmark scenes, open the viewer, and export held-out renders.
+The [examples](examples/) train the nine benchmark scenes, open the viewer, and export held-out renders.
 
 
 ### Inference
@@ -154,36 +153,9 @@ into a Gaussian Splat editor such as SuperSplat.
 
 ## Results
 
-Both Mip-NeRF 360 benchmarks ran on a single NVIDIA GeForce RTX 5090. The [sparse-crop examples](examples/sparse_crop/) and [full-frame examples](examples/full_frame/) show the settings for each benchmark. Indoor scenes use half-resolution images and outdoor scenes use quarter-resolution images, matching the [original 3D Gaussian Splatting benchmark script](https://github.com/graphdeco-inria/gaussian-splatting/blob/main/full_eval.py#L480-L489). The Graphdeco split holds out every eighth image in filename order.
+The Mip-NeRF 360 benchmark ran on a single NVIDIA GeForce RTX 5090. The [training examples](examples/) show the benchmark settings. Indoor scenes use half-resolution images and outdoor scenes use quarter-resolution images, matching the [original 3D Gaussian Splatting benchmark script](https://github.com/graphdeco-inria/gaussian-splatting/blob/main/full_eval.py#L480-L489). The Graphdeco split holds out every eighth image in filename order.
 
-### Sparse-crop training
-
-The example scripts use 25,500 iterations per scene, including 500 final
-full-frame polish iterations. This benchmark used the same RTX 5090, source
-image scales, Graphdeco held-out views, and wall-clock timing scope as the
-full-frame benchmark. The average weights each scene equally.
-
-| Scene | Source image scale | Training time (s) | Final Gaussians | PSNR (dB) ↑ | SSIM ↑ | Reconstruction loss ↓ |
-| --- | :---: | ---: | ---: | ---: | ---: | ---: |
-| Bicycle | 1/4 | 447.26 | 4,917,756 | 25.038 | 0.754294 | 0.080642 |
-| Bonsai | 1/2 | 394.54 | 1,135,216 | 31.408 | 0.938790 | 0.025126 |
-| Counter | 1/2 | 425.12 | 1,009,888 | 28.598 | 0.903467 | 0.034751 |
-| Flowers | 1/4 | 371.53 | 2,899,701 | 21.582 | 0.602939 | 0.124791 |
-| Garden | 1/4 | 393.97 | 3,748,532 | 26.995 | 0.847399 | 0.053859 |
-| Kitchen | 1/2 | 488.64 | 1,476,021 | 30.898 | 0.923853 | 0.029694 |
-| Room | 1/2 | 414.49 | 1,282,045 | 30.994 | 0.913973 | 0.030976 |
-| Stump | 1/4 | 387.86 | 4,373,605 | 26.603 | 0.768827 | 0.072283 |
-| Treehill | 1/4 | 363.04 | 3,110,686 | 22.480 | 0.628442 | 0.112058 |
-| **Average** | — | **409.61** | **2,661,494** | **27.177** | **0.809109** | **0.062687** |
-| **Original 3DGS paper average (30,000 iterations)** | — | 2,493 | — | 27.21 | 0.815 | — |
-
-Compared with the 30,000-iteration full-frame benchmark, this schedule reduced
-average training time from 786.63 s to 409.61 s (47.9%). Average held-out PSNR
-fell by 0.233 dB, and average SSIM fell by 0.003754.
-
-### Full-frame training (without sparse crops)
-
-The full-frame benchmark uses 30,000 iterations per scene. Training time is the wall-clock duration of the CLI command, including dataset loading, evaluation after every 1,000 training iterations, and model and PLY export. PSNR, SSIM, and reconstruction loss are averaged over held-out views at step 30,000. The average weights each scene equally.
+The benchmark uses 30,000 iterations per scene. Training time is the wall-clock duration of the CLI command, including dataset loading, evaluation after every 1,000 training iterations, and model and PLY export. PSNR, SSIM, and reconstruction loss are averaged over held-out views at step 30,000. The average weights each scene equally.
 
 | Scene | Image scale | Training time (s) | Final Gaussians | PSNR (dB) ↑ | SSIM ↑ | Reconstruction loss ↓ |
 | --- | :---: | ---: | ---: | ---: | ---: | ---: |
@@ -229,8 +201,7 @@ The average weights each scene equally.
 - **Warp renderer.** We implement the original tile-sorted alpha compositing and its backward pass in NVIDIA Warp. Where practical, we replace PyTorch operations with custom Warp kernels and fuse operations to reduce kernel launches and memory traffic. The renderer also uses fused projection and GPU radix sorting. [1, 4]
 - **Tile culling.** Before sorting, we skip Gaussian–tile pairs whose maximum alpha is below the cutoff. This uses the same culling idea as StopThePop, with a conservative numerical margin. [5]
 - **Selective Adam.** The optional Warp optimizer follows the visible-row update rule used by gsplat and associated with Taming 3DGS. Our scheduled switch carries over Adam's moments and step counters. [6, 7]
-- **Resolution warm-up.** Training can start with smaller images and increase resolution at fixed milestones. This is similar to DashGaussian's progressive resolution idea. [8]
-- **Sparse-crop training.** After densification, our schedule cycles through tile-aligned crops, keeps neighboring pixels for D-SSIM, and mixes in full-frame updates. The sparse-crop examples finish with a short full-frame polish.
+- **Resolution warm-up.** We add an optional schedule that starts training at lower resolution and increases it at fixed milestones. It is similar to DashGaussian's progressive resolution schedule. The benchmark examples disable warm-up. [8]
 - **Benchmark pruning.** The examples disable the reference implementation's screen-space size limit while retaining opacity and world-space size pruning. [9]
 
 ---

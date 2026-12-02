@@ -14,7 +14,7 @@ from gaussian_splatting.training.densification import (
     densify_and_prune,
 )
 from gaussian_splatting.training.evaluation import evaluate_test_views
-from gaussian_splatting.training.losses import l1_dssim_loss, selected_tile_loss
+from gaussian_splatting.training.losses import l1_dssim_loss
 from gaussian_splatting.training.optimization import (
     compute_scene_extent,
     create_optimizer,
@@ -23,7 +23,6 @@ from gaussian_splatting.training.optimization import (
 from gaussian_splatting.training.optimizer_state import reset_opacity
 from gaussian_splatting.training.samples import training_samples
 from gaussian_splatting.training.selective_adam import SelectiveAdam
-from gaussian_splatting.training.tile_sampling import CropTileSampler
 
 
 def train(
@@ -70,14 +69,6 @@ def train(
         density_stats = DensityStatistics(model)
         split_generator = torch.Generator(device=model.device).manual_seed(config.seed)
 
-    crop_start = optimization_config.densify_until_iter
-    crop_sampler = None
-    polish_start = config.iterations + 1
-    if config.crop_polish_steps is not None:
-        polish_start -= config.crop_polish_steps
-        if crop_start < polish_start:
-            crop_sampler = CropTileSampler(grid=2, seed=config.seed)
-
     completed_steps = 0
     with ExitStack() as stack:
         writer = None
@@ -121,51 +112,22 @@ def train(
                 min(iteration // config.sh_degree_interval, model.max_sh_degree)
             )
             optimizer.zero_grad(set_to_none=True)
-            if crop_sampler is not None and iteration == polish_start:
-                optimizer.state.clear()
             if iteration == optimization_config.densify_until_iter:
                 density_stats = None
             visible_ids = None
-            target = sample.pixels
-            core = None
             if density_stats is not None:
                 prediction, screen_stats = renderer.render_with_stats(
                     sample.camera, model
                 )
                 if selective_adam:
                     visible_ids = screen_stats.contributing_ids
-            elif (
-                crop_sampler is not None
-                and crop_start <= iteration < polish_start
-                and (iteration - crop_start + 1) % 10 != 0
-            ):
-                region, core = crop_sampler.choose(
-                    sample.camera, sample.image_id, renderer.tile_size
-                )
-                prediction, contributing_ids = renderer.render_tile_region(
-                    sample.camera, model, region
-                )
-                if selective_adam:
-                    visible_ids = contributing_ids
-                del contributing_ids
-                left, top, right, bottom = region
-                target = target[:, top:bottom, left:right].contiguous()
             elif selective_adam:
                 prediction, visible_ids = renderer.render_with_visibility(
                     sample.camera, model
                 )
             else:
                 prediction = renderer.render(sample.camera, model)
-            if core is None:
-                loss = l1_dssim_loss(target, prediction, config.lambda_dssim)
-            else:
-                loss = selected_tile_loss(
-                    target,
-                    prediction,
-                    core.to(model.device),
-                    renderer.tile_size,
-                    config.lambda_dssim,
-                )
+            loss = l1_dssim_loss(sample.pixels, prediction, config.lambda_dssim)
             loss.backward()
 
             if density_stats is not None:

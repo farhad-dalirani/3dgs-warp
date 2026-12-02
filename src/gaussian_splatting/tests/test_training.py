@@ -17,11 +17,10 @@ from gaussian_splatting.training.densification import (
     DensityStatistics,
     densify_and_prune,
 )
-from gaussian_splatting.training.losses import l1_dssim_loss, selected_tile_loss
+from gaussian_splatting.training.losses import l1_dssim_loss
 from gaussian_splatting.training.optimization import create_optimizer
 from gaussian_splatting.training.optimizer_state import reset_opacity
 from gaussian_splatting.training.selective_adam import SelectiveAdam
-from gaussian_splatting.training.tile_sampling import CropTileSampler
 
 
 @pytest.fixture
@@ -483,39 +482,3 @@ def test_adam_switch_reuses_moments_and_continues_bias_correction(device: str) -
     dense.step()
     torch.testing.assert_close(parameter, reference)
     assert state["step"].item() == 2
-
-
-def test_crop_loss_partitions_full_frame_loss_and_gradient() -> None:
-    """Crop cores partition the frame and their halos preserve SSIM context."""
-    width, height, tile_size = 19, 23, 4
-    camera = Camera(width, height, 20, 20, 9, 11, torch.eye(3), torch.zeros(3))
-    sampler = CropTileSampler(grid=2, seed=0)
-    generator = torch.Generator().manual_seed(0)
-    target = torch.rand(3, height, width, generator=generator, dtype=torch.float64)
-    prediction = torch.rand(
-        target.shape, generator=generator, dtype=target.dtype, requires_grad=True
-    )
-    coverage = torch.zeros((height, width), dtype=torch.int32)
-    weighted_losses = []
-    for _ in range(4):
-        (left, top, right, bottom), core = sampler.choose(camera, 1, tile_size)
-        pixels = core.repeat_interleave(tile_size, 0).repeat_interleave(tile_size, 1)
-        pixels = pixels[: bottom - top, : right - left]
-        coverage[top:bottom, left:right] += pixels
-        loss = selected_tile_loss(
-            target[:, top:bottom, left:right],
-            prediction[:, top:bottom, left:right],
-            core,
-            tile_size,
-            0.2,
-        )
-        weighted_losses.append(loss * pixels.sum())
-
-    torch.testing.assert_close(coverage, torch.ones_like(coverage))
-    cropped_loss = torch.stack(weighted_losses).sum() / (height * width)
-    full_loss = l1_dssim_loss(target, prediction, 0.2)
-    torch.testing.assert_close(cropped_loss, full_loss)
-    torch.testing.assert_close(
-        torch.autograd.grad(cropped_loss, prediction)[0],
-        torch.autograd.grad(full_loss, prediction)[0],
-    )

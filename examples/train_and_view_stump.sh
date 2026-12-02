@@ -6,7 +6,6 @@ gaussian-splatting train /home/faipc/datasets/MipNeRF-360-dataset/360_v2/stump \
   --resolution-warmup-steps \
   --no-screen-space-pruning \
   --device cuda \
-  --no-sparse-crop-training \
   --iterations 30000 \
   --selective-adam-from-iter 15000 \
   --output-path outputs/stump/full_frame/training/model.pt

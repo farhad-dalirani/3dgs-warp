@@ -66,19 +66,7 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
         "--iterations",
         type=positive_int,
         default=training_defaults.iterations,
-        help="Total training iterations.",
-    )
-    parser.add_argument(
-        "--sparse-crop-training",
-        action=argparse.BooleanOptionalAction,
-        default=False,
-        help="Use sparse-crop updates after densification.",
-    )
-    parser.add_argument(
-        "--crop-polish-steps",
-        type=int,
-        default=0,
-        help="Final full-frame iterations with fresh optimizer moments in crop mode.",
+        help="Number of Adam updates.",
     )
     parser.add_argument(
         "--seed", type=int, default=training_defaults.seed, help="Camera shuffle seed."
@@ -249,7 +237,6 @@ def run(args: argparse.Namespace) -> int:
         tensorboard_log_dir=args.tensorboard_log_dir,
         log_interval=args.log_interval,
         eval_interval=args.eval_interval,
-        crop_polish_steps=args.crop_polish_steps if args.sparse_crop_training else None,
     )
     optimization_config = OptimizationConfig(
         adaptive_density=args.adaptive_density,
