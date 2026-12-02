@@ -10,6 +10,7 @@ from gaussian_splatting.cli.main import main
 from gaussian_splatting.config import DatasetConfig, OptimizationConfig
 from gaussian_splatting.data import create_colmap_dataset
 from gaussian_splatting.data.camera import Camera
+from gaussian_splatting.data.images import read_image
 from gaussian_splatting.model import GaussianSplattingModel
 from gaussian_splatting.renderer.factory import create_renderer
 from gaussian_splatting.training.densification import (
@@ -53,6 +54,32 @@ def colmap_scene(tmp_path: Path) -> Path:
         + struct.pack("<QdddBBBdQ", 2, 0.3, 0, 2, 200, 220, 180, 0, 0)
     )
     return tmp_path
+
+
+@pytest.mark.parametrize(("enabled", "expected_reads"), [(True, 1), (False, 2)])
+def test_decoded_image_cache(
+    colmap_scene: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    enabled: bool,
+    expected_reads: int,
+) -> None:
+    reads = []
+
+    def tracked_read(path: Path):
+        reads.append(path)
+        return read_image(path)
+
+    monkeypatch.setattr("gaussian_splatting.data.dataset.read_image", tracked_read)
+    dataset = create_colmap_dataset(
+        DatasetConfig(colmap_scene, cache_decoded_images=enabled)
+    )
+    image_id = dataset.image_ids[0]
+    first = dataset.get_by_image_id(image_id).pixels
+    expected = first.clone()
+    first.fill_(1)
+
+    torch.testing.assert_close(dataset.get_by_image_id(image_id).pixels, expected)
+    assert len(reads) == expected_reads
 
 
 @pytest.mark.parametrize("adaptive_density", [False, True])

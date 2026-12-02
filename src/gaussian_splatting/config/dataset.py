@@ -13,6 +13,7 @@ class DatasetConfig:
     test_fraction: float = 0.1
     split_seed: int = 0
     split_strategy: SplitStrategy = "random"
+    cache_decoded_images: bool = False
 
     def __post_init__(self) -> None:
         if self.split_strategy not in ("random", "graphdeco"):

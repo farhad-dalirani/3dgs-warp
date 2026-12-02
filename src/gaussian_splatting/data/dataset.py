@@ -1,3 +1,4 @@
+from functools import cache
 from pathlib import Path
 from typing import Iterator, Literal
 
@@ -22,7 +23,8 @@ class ColmapDataset:
 
     The COLMAP metadata and image paths are read during construction. Image
     pixels are loaded lazily when a sample is requested, avoiding the memory
-    cost of decoding the entire dataset at once.
+    cost of decoding the entire dataset at once. The optional per-dataset
+    cache retains decoded RGB bytes for views already read.
 
     Attributes:
         image_paths: Mapping from COLMAP-relative image names to file paths.
@@ -44,6 +46,8 @@ class ColmapDataset:
         test_fraction: float = 0.1,
         split_seed: int = 0,
         split_strategy: SplitStrategy = "random",
+        *,
+        cache_decoded_images: bool = False,
     ) -> None:
         if not 0.0 <= test_fraction < 1.0:
             raise ValueError(
@@ -51,6 +55,7 @@ class ColmapDataset:
             )
 
         self.image_paths = read_image_dir(images_dir)
+        self._read_image = cache(read_image) if cache_decoded_images else read_image
         self.cameras: dict[int, ColmapCameraRecord] = read_cameras_binary(cameras_path)
         self.images: dict[int, ColmapImageRecord] = read_images_binary(images_bin_path)
         self.points3D: dict[int, ColmapPoint3DRecord] = read_points3D_binary(
@@ -195,7 +200,7 @@ class ColmapDataset:
         """
         image = self.get_registered_image(image_id)
         image_path = self.image_paths[image["name"]]
-        pixels = torch.from_numpy(read_image(image_path))
+        pixels = torch.from_numpy(self._read_image(image_path))
         pixels = (
             pixels.permute(2, 0, 1).contiguous().to(dtype=torch.float32).div_(255.0)
         )
@@ -319,4 +324,5 @@ def create_colmap_dataset(config: DatasetConfig) -> ColmapDataset:
         test_fraction=config.test_fraction,
         split_seed=config.split_seed,
         split_strategy=config.split_strategy,
+        cache_decoded_images=config.cache_decoded_images,
     )

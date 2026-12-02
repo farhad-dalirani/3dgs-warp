@@ -103,6 +103,12 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
         help="Steps after which resolution doubles. Pass without values to disable.",
     )
     parser.add_argument(
+        "--cache-decoded-images",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Cache decoded RGB images in host RAM as views are loaded.",
+    )
+    parser.add_argument(
         "--prefetch-gpu",
         action=argparse.BooleanOptionalAction,
         default=training_defaults.prefetch_gpu,
@@ -264,6 +270,7 @@ def run(args: argparse.Namespace) -> int:
             colmap_sparse_dir=args.colmap_sparse_dir,
             test_fraction=args.test_fraction,
             split_strategy=args.split_strategy,
+            cache_decoded_images=args.cache_decoded_images,
         )
     )
     model = create_gaussian_splatting_model(
