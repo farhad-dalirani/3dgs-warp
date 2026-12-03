@@ -1,6 +1,8 @@
 # 3D Gaussian Splatting with Warp (3DGS Warp)
 
-![Six held-out views rendered with 3DGS Warp, with Garden on the top row and Bicycle on the bottom row](docs/images/scene-preview.jpg)
+[![Watch the 3DGS Warp demo on YouTube. Preview shows Garden and Bicycle renders.](docs/images/scene-preview.jpg)](https://youtu.be/4ijGJdGzep0)
+
+[Watch the 1080p demo on YouTube](https://youtu.be/4ijGJdGzep0)
 
 **3DGS Warp** is an end-to-end implementation of 3D Gaussian Splatting [1], built from scratch in Python using NVIDIA Warp for GPU kernels. It trains scene models from COLMAP datasets, renders novel views, and exports Gaussian Splat PLY files for use in compatible viewers.
 
@@ -150,6 +152,8 @@ into a Gaussian Splat editor such as SuperSplat.
 ---
 
 ## Results
+
+**Video demo.** See camera fly-throughs of all nine benchmark scenes in 1080p. [Watch on YouTube](https://youtu.be/4ijGJdGzep0)
 
 The Mip-NeRF 360 benchmark ran on a single NVIDIA GeForce RTX 5090. The [training examples](examples/) show the benchmark settings. Indoor scenes use half-resolution images and outdoor scenes use quarter-resolution images, matching the [original 3D Gaussian Splatting benchmark script](https://github.com/graphdeco-inria/gaussian-splatting/blob/main/full_eval.py#L480-L489). The Graphdeco split holds out every eighth image in filename order.
 
