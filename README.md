@@ -1,5 +1,7 @@
 # 3D Gaussian Splatting with Warp (3DGS Warp)
 
+![Six held-out views rendered with 3DGS Warp, with Garden on the top row and Bicycle on the bottom row](docs/images/scene-preview.jpg)
+
 **3DGS Warp** is an end-to-end implementation of 3D Gaussian Splatting [1], built from scratch in Python using NVIDIA Warp for GPU kernels. It trains scene models from COLMAP datasets, renders novel views, and exports Gaussian Splat PLY files for use in compatible viewers.
 
 The renderer uses custom Warp kernels for projection, rasterization, and the backward pass. It fuses operations such as projection to reduce kernel launches and memory traffic, and uses Gaussian-tile culling, GPU radix sorting, and cooperative tile reductions to speed up rendering and training.
