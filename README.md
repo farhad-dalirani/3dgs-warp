@@ -1,8 +1,10 @@
 # 3D Gaussian Splatting with Warp (3DGS Warp)
 
-[![Watch the 3DGS Warp demo on YouTube. Preview shows Garden and Bicycle renders.](docs/images/scene-preview.jpg)](https://youtu.be/4ijGJdGzep0)
-
-[Watch the 1080p demo on YouTube](https://youtu.be/4ijGJdGzep0)
+<p align="center">
+  <a href="https://youtu.be/4ijGJdGzep0"><img src="docs/images/scene-preview.jpg" alt="Watch the 3DGS Warp demo on YouTube. Preview shows Garden and Counter renders."></a>
+  <br>
+  <a href="https://youtu.be/4ijGJdGzep0"><em>Watch the 1080p demo on YouTube</em></a>
+</p>
 
 **3DGS Warp** is an end-to-end implementation of 3D Gaussian Splatting [1], built from scratch in Python using NVIDIA Warp for GPU kernels. It trains scene models from COLMAP datasets, renders novel views, and exports Gaussian Splat PLY files for use in compatible viewers.
 
