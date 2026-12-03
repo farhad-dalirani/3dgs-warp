@@ -155,44 +155,44 @@ into a Gaussian Splat editor such as SuperSplat.
 
 The Mip-NeRF 360 benchmark ran on a single NVIDIA GeForce RTX 5090. The [training examples](examples/) show the benchmark settings. Indoor scenes use half-resolution images and outdoor scenes use quarter-resolution images, matching the [original 3D Gaussian Splatting benchmark script](https://github.com/graphdeco-inria/gaussian-splatting/blob/main/full_eval.py#L480-L489). The Graphdeco split holds out every eighth image in filename order.
 
-The benchmark uses 30,000 iterations per scene. Training time is the wall-clock duration of the CLI command, including dataset loading, evaluation after every 1,000 training iterations, and model and PLY export. PSNR, SSIM, and reconstruction loss are averaged over held-out views at step 30,000. The average weights each scene equally.
+The benchmark uses 30,000 iterations per scene with Warp tile reductions in the rasterizer backward pass and decoded-image caching enabled. Training time is the wall-clock duration of the CLI command, including dataset loading, evaluation after every 1,000 training iterations, and model and PLY export. PSNR, SSIM, and reconstruction loss are averaged over held-out views at step 30,000. The average weights each scene equally.
 
 | Scene | Image scale | Training time (s) | Final Gaussians | PSNR (dB) ↑ | SSIM ↑ | Reconstruction loss ↓ |
 | --- | :---: | ---: | ---: | ---: | ---: | ---: |
-| Bicycle | 1/4 | 884.0 | 5,980,905 | 25.05 | 0.7565 | 0.07997 |
-| Bonsai | 1/2 | 699.0 | 1,280,563 | 32.17 | 0.9427 | 0.02321 |
-| Counter | 1/2 | 795.4 | 1,222,318 | 29.03 | 0.9095 | 0.03268 |
-| Flowers | 1/4 | 669.7 | 3,606,979 | 21.48 | 0.6022 | 0.12479 |
-| Garden | 1/4 | 938.4 | 5,690,138 | 27.34 | 0.8630 | 0.04939 |
-| Kitchen | 1/2 | 1,032.2 | 1,880,709 | 31.37 | 0.9286 | 0.02775 |
-| Room | 1/2 | 782.5 | 1,588,109 | 31.45 | 0.9208 | 0.02879 |
-| Stump | 1/4 | 633.9 | 4,829,683 | 26.36 | 0.7622 | 0.07436 |
-| Treehill | 1/4 | 644.7 | 3,669,656 | 22.44 | 0.6302 | 0.11158 |
-| **3DGS Warp Average** | — | **786.6** | 3,305,451 | **27.41** | 0.8129 | 0.06139 |
+| Bicycle | 1/4 | 712.29 | 6,060,356 | 25.048 | 0.756462 | 0.079980 |
+| Bonsai | 1/2 | 415.06 | 1,272,106 | 32.191 | 0.942852 | 0.023138 |
+| Counter | 1/2 | 463.88 | 1,234,010 | 29.035 | 0.909429 | 0.032676 |
+| Flowers | 1/4 | 512.76 | 3,605,262 | 21.448 | 0.602302 | 0.125033 |
+| Garden | 1/4 | 760.97 | 5,692,819 | 27.318 | 0.862840 | 0.049435 |
+| Kitchen | 1/2 | 650.78 | 1,870,217 | 31.289 | 0.928681 | 0.028058 |
+| Room | 1/2 | 446.15 | 1,612,436 | 31.527 | 0.921091 | 0.028635 |
+| Stump | 1/4 | 498.43 | 4,720,812 | 26.446 | 0.763487 | 0.073657 |
+| Treehill | 1/4 | 478.79 | 3,657,989 | 22.488 | 0.629806 | 0.111378 |
+| **3DGS Warp Average** | — | **548.79** | 3,302,890 | **27.421** | 0.812995 | 0.061332 |
 | **Original 3DGS paper average (30,000 iterations)** | — | 2,493 | — | 27.21 | **0.815** | — |
 
 In the original paper *3D Gaussian Splatting for Real-Time Radiance Field Rendering*, Kerbl et al. (2023) report an average training time of 41 min 33 s per scene on an NVIDIA RTX A6000. The 3dgs-warp runs used an NVIDIA GeForce RTX 5090.
 
 ### Inference FPS
 
-Inference uses the same 30,000-iteration checkpoints on an NVIDIA GeForce RTX
-5090. Each measurement covers three passes over the held-out views after three
-warm-up frames. Timing includes rendering with cached world covariances and RGB
+Inference FPS was measured on the 30,000-iteration checkpoints from the
+training table above on an NVIDIA GeForce RTX 5090. Each measurement covers
+three passes over the held-out views after three warm-up frames. Timing includes rendering with cached world covariances and RGB
 readback to the CPU. PNG export and browser display are outside the timed region.
 The average weights each scene equally.
 
 | Scene | 720p (1280 × 720) FPS | Full HD (1920 × 1080) FPS | Original resolution | Original FPS |
 | --- | ---: | ---: | ---: | ---: |
-| Bicycle | 126.4 | 98.8 | 4946 × 3286 | 21.3 |
-| Bonsai | 284.4 | 184.0 | 3118 × 2078 | 78.0 |
-| Counter | 252.3 | 173.3 | 3115 × 2076 | 77.5 |
-| Flowers | 204.6 | 151.1 | 5025 × 3312 | 34.9 |
-| Garden | 121.3 | 101.3 | 5187 × 3361 | 30.2 |
-| Kitchen | 172.9 | 125.9 | 3115 × 2078 | 61.1 |
-| Room | 252.7 | 172.5 | 3114 × 2075 | 76.4 |
-| Stump | 183.1 | 136.2 | 4978 × 3300 | 23.7 |
-| Treehill | 195.1 | 142.9 | 5068 × 3326 | 22.4 |
-| **Average** | **199.2** | **142.9** | — | **47.3** |
+| Bicycle | 122.0 | 94.9 | 4946 × 3286 | 20.4 |
+| Bonsai | 278.9 | 183.0 | 3118 × 2078 | 78.3 |
+| Counter | 250.0 | 168.6 | 3115 × 2076 | 76.8 |
+| Flowers | 200.6 | 148.2 | 5025 × 3312 | 34.2 |
+| Garden | 122.8 | 101.2 | 5187 × 3361 | 32.0 |
+| Kitchen | 173.1 | 124.4 | 3115 × 2078 | 61.1 |
+| Room | 251.9 | 167.0 | 3114 × 2075 | 73.1 |
+| Stump | 181.7 | 134.4 | 4978 × 3300 | 23.3 |
+| Treehill | 191.1 | 141.1 | 5068 × 3326 | 22.3 |
+| **Average** | **196.9** | **140.3** | — | **46.8** |
 
 ---
 

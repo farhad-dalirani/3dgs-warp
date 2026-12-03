@@ -669,6 +669,143 @@ def rasterizer_backward_wp(
             behind = alpha * rgb + remaining * behind
 
 
+# One CUDA warp per backward block, with one pixel per lane.
+_BACKWARD_GROUP_SIZE = wp.constant(32)
+_PixelGradients = wp.types.vector(length=9, dtype=wp.float32)
+
+
+@wp.kernel(enable_backward=False)
+def _rasterizer_backward_tiled_wp(
+    grad_canvas: wp.array3d[wp.float32],
+    tile_ranges: wp.array2d[wp.int64],
+    overlap_ids: wp.array[wp.int32],
+    means: wp.array2d[wp.float32],
+    conics: wp.array2d[wp.float32],
+    colors: wp.array2d[wp.float32],
+    opacities: wp.array2d[wp.float32],
+    final_transmittance: wp.array2d[wp.float32],
+    last_contributor: wp.array2d[wp.int32],
+    tile_size: int,
+    tile_cols: int,
+    minimum_alpha: float,
+    maximum_alpha: float,
+    grad_means: wp.array2d[wp.float32],
+    grad_conics: wp.array2d[wp.float32],
+    grad_colors: wp.array2d[wp.float32],
+    grad_opacities: wp.array2d[wp.float32],
+):
+    """Accumulate rasterizer gradients cooperatively on CUDA.
+
+    Each block handles a group of up to 32 pixels from one image tile.
+    The lanes use `wp.tile_max` to find the group's last contributing
+    overlap, then traverse the same Gaussian list in reverse. Lanes
+    outside the image or beyond their own last contribution supply zero
+    and participate in every reduction. For each Gaussian, `wp.tile_sum`
+    combines the pixel gradients and lane zero atomically adds the sums
+    to the output buffers.
+    """
+    tile, group, lane = wp.tid()
+    pixel_index = group * _BACKWARD_GROUP_SIZE + lane
+    y = (tile // tile_cols) * tile_size + pixel_index // tile_size
+    x = (tile % tile_cols) * tile_size + pixel_index % tile_size
+    count = int(0)
+    grad_rgb = wp.vec3(0.0)
+    transmittance = float(1.0)
+    if (
+        pixel_index < tile_size * tile_size
+        and y < grad_canvas.shape[1]
+        and x < grad_canvas.shape[2]
+    ):
+        count = last_contributor[y, x]
+        grad_rgb = wp.vec3(
+            grad_canvas[0, y, x], grad_canvas[1, y, x], grad_canvas[2, y, x]
+        )
+        transmittance = final_transmittance[y, x]
+    start = int(tile_ranges[tile, 0])
+    end = start + count
+    tile_end = start + wp.tile_max(wp.tile(count))[0]
+    pixel = wp.vec2(float(x), float(y))
+
+    # With a zero cutoff, a fully opaque splat or underflow can make the
+    # saved transmittance zero. Replay up to that row to recover its incoming T.
+    zero_row = int(-1)
+    before_zero = float(1.0)
+    if transmittance == 0.0:
+        for row in range(start, end):
+            gaussian_id = overlap_ids[row]
+            evaluation = gaussian_power_alpha_wp(
+                pixel,
+                means[gaussian_id, 0],
+                means[gaussian_id, 1],
+                conics[gaussian_id, 0],
+                conics[gaussian_id, 1],
+                conics[gaussian_id, 2],
+                opacities[gaussian_id, 0],
+                maximum_alpha,
+            )
+            if evaluation[0] <= 0.0 and evaluation[1] >= minimum_alpha:
+                next_transmittance = before_zero * (1.0 - evaluation[1])
+                if next_transmittance == 0.0:
+                    zero_row = row
+                    break
+                before_zero = next_transmittance
+
+    behind = wp.vec3(0.0)
+    for row in range(tile_end - 1, start - 1, -1):
+        contributions = _PixelGradients()
+        gaussian_id = overlap_ids[row]
+        mean = wp.vec2(means[gaussian_id, 0], means[gaussian_id, 1])
+        conic = wp.vec3(
+            conics[gaussian_id, 0], conics[gaussian_id, 1], conics[gaussian_id, 2]
+        )
+        power, weight = gaussian_falloff_2d_wp(pixel, mean, conic)
+        raw_alpha = opacities[gaussian_id, 0] * weight
+        alpha = wp.min(maximum_alpha, raw_alpha)
+        if row < end and power <= 0.0 and alpha >= minimum_alpha:
+            remaining = 1.0 - alpha
+            if row == zero_row:
+                transmittance = before_zero
+            elif row < zero_row or zero_row == -1:
+                transmittance = transmittance / remaining
+
+            rgb = wp.vec3(
+                colors[gaussian_id, 0], colors[gaussian_id, 1], colors[gaussian_id, 2]
+            )
+            color_scale = transmittance * alpha
+            for channel in range(3):
+                contributions[channel] = color_scale * grad_rgb[channel]
+
+            if raw_alpha <= maximum_alpha:
+                grad_alpha = transmittance * wp.dot(grad_rgb, rgb - behind)
+                grad_power = grad_alpha * raw_alpha
+                delta = pixel - mean
+                dx = delta[0]
+                dy = delta[1]
+                contributions[3] = grad_alpha * weight
+                contributions[4] = grad_power * (conic[0] * dx + conic[1] * dy)
+                contributions[5] = grad_power * (conic[1] * dx + conic[2] * dy)
+                contributions[6] = -0.5 * grad_power * dx * dx
+                contributions[7] = -grad_power * dx * dy
+                contributions[8] = -0.5 * grad_power * dy * dy
+
+            behind = alpha * rgb + remaining * behind
+
+        reduced = wp.tile_sum(wp.tile(contributions, preserve_type=True))[0]
+        if lane == 0:
+            for channel in range(3):
+                if reduced[channel] != 0.0:
+                    wp.atomic_add(grad_colors, gaussian_id, channel, reduced[channel])
+                if reduced[6 + channel] != 0.0:
+                    wp.atomic_add(
+                        grad_conics, gaussian_id, channel, reduced[6 + channel]
+                    )
+            for axis in range(2):
+                if reduced[4 + axis] != 0.0:
+                    wp.atomic_add(grad_means, gaussian_id, axis, reduced[4 + axis])
+            if reduced[3] != 0.0:
+                wp.atomic_add(grad_opacities, gaussian_id, 0, reduced[3])
+
+
 def rasterize_warp_backward(
     grad_canvas: torch.Tensor,
     tile_ranges: torch.Tensor,
@@ -737,19 +874,26 @@ def rasterize_warp_backward(
     inputs = [wp.from_torch(t.contiguous(), requires_grad=False) for t in tensors]
     outputs = [wp.from_torch(t, requires_grad=False) for t in gradients]
     stream = warp_stream_for_tensor(means)
-    tile_major = means.is_cuda
-    tile_rows = (height + tile_size - 1) // tile_size
-    launch_shape = (
-        (tile_rows * tile_cols, tile_size**2) if tile_major else (height, width)
-    )
-    wp.launch(
-        rasterizer_backward_wp,
-        dim=launch_shape,
-        inputs=[
-            *inputs, tile_size, tile_cols, tile_major, minimum_alpha, maximum_alpha
-        ],
-        outputs=outputs,
-        device=wp.device_from_torch(means.device),
-        stream=stream,
-    )
+    device = wp.device_from_torch(means.device)
+    if means.is_cuda:
+        tile_rows = (height + tile_size - 1) // tile_size
+        groups = (tile_size**2 + _BACKWARD_GROUP_SIZE - 1) // _BACKWARD_GROUP_SIZE
+        wp.launch_tiled(
+            _rasterizer_backward_tiled_wp,
+            dim=(tile_rows * tile_cols, groups),
+            inputs=[*inputs, tile_size, tile_cols, minimum_alpha, maximum_alpha],
+            outputs=outputs,
+            block_dim=_BACKWARD_GROUP_SIZE,
+            device=device,
+            stream=stream,
+        )
+    else:
+        wp.launch(
+            rasterizer_backward_wp,
+            dim=(height, width),
+            inputs=[*inputs, tile_size, tile_cols, False, minimum_alpha, maximum_alpha],
+            outputs=outputs,
+            device=device,
+            stream=stream,
+        )
     return gradients
