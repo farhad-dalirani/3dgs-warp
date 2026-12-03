@@ -1,16 +1,12 @@
-# 3D Gaussian Splatting from Scratch with NVIDIA Warp
+# 3D Gaussian Splatting with Warp (3DGS Warp)
 
-## Introduction
+**3DGS Warp** is an end-to-end implementation of 3D Gaussian Splatting [1], built from scratch in Python using NVIDIA Warp for GPU kernels. It trains scene models from COLMAP datasets, renders novel views, and exports Gaussian Splat PLY files for use in compatible viewers.
 
-This repository provides a complete, from-scratch implementation of **3D Gaussian Splatting for Real-Time Radiance Field Rendering** [1].
+The renderer uses custom Warp kernels for projection, rasterization, and the backward pass. It fuses operations such as projection to reduce kernel launches and memory traffic, and uses Gaussian-tile culling, GPU radix sorting, and cooperative tile reductions to speed up rendering and training.
 
-The goal of **3DGS Warp** is to provide a clean, accessible, and extensible codebase for understanding, experimenting with, and building on 3D Gaussian Splatting.
+The [benchmark results](#results) report training time, held-out image quality, and rendering throughput across nine Mip-NeRF 360 scenes. The [example commands](examples/) reproduce the benchmark configurations, and the interactive Viser viewer lets you inspect datasets and navigate trained scenes.
 
-- **Built entirely from scratch**: all major components are implemented without relying on an existing 3DGS codebase.
-- **Fully configurable**: training, rendering, optimization, and model parameters can be easily customized.
-- **Easy to modify and extend**: the codebase is structured with experimentation and research in mind.
-- **Thoroughly documented**: implementations are accompanied by documentation to make the underlying ideas and algorithms easier to follow.
-- **Interactive visualization and inference** in Viser for exploring sparse point clouds, training and test camera poses, and source images, and viewing trained models from new viewpoints.
+**Why use 3DGS Warp?** The training code and custom GPU kernels are written in Python. NVIDIA Warp compiles those kernels for the GPU, so you can change and benchmark the renderer with ease. Across nine Mip-NeRF 360 scenes, 3DGS Warp averaged **9 min 9 s per scene** on an RTX 5090. The original 3DGS paper [1] reported **41 min 33 s per scene** on an RTX A6000.
 
 ---
 
@@ -198,11 +194,11 @@ The average weights each scene equally.
 
 ## What changed from the original 3DGS paper?
 
-- **Warp renderer.** We implement the original tile-sorted alpha compositing and its backward pass in NVIDIA Warp. Where practical, we replace PyTorch operations with custom Warp kernels and fuse operations to reduce kernel launches and memory traffic. The renderer also uses fused projection and GPU radix sorting. [1, 4]
-- **Tile culling.** Before sorting, we skip Gaussian–tile pairs whose maximum alpha is below the cutoff. This uses the same culling idea as StopThePop, with a conservative numerical margin. [5]
-- **Selective Adam.** The optional Warp optimizer follows the visible-row update rule used by gsplat and associated with Taming 3DGS. Our scheduled switch carries over Adam's moments and step counters. [6, 7]
-- **Resolution warm-up.** We add an optional schedule that starts training at lower resolution and increases it at fixed milestones. It is similar to DashGaussian's progressive resolution schedule. The benchmark examples disable warm-up. [8]
-- **Benchmark pruning.** The examples disable the reference implementation's screen-space size limit while retaining opacity and world-space size pruning. [9]
+- **Warp renderer.** We use NVIDIA Warp for fused projection, binning projected Gaussians into image tiles, and GPU radix sorting by tile and depth. The rasterizer composites each tile front to back and uses cooperative tile reductions to accumulate gradients in the backward pass. Where practical, we replace PyTorch operations with custom Warp kernels and fuse operations to reduce kernel launches and memory traffic. [1, 4]
+- **Tile culling.** Before sorting, we skip Gaussian tile pairs whose maximum alpha is below the cutoff. This uses the same culling idea as StopThePop, with a conservative numerical margin. [5]
+- **Selective Adam.** This optional Warp optimizer follows the visible-row update rule used by gsplat and associated with Taming 3DGS. Use `--selective-adam` from the start or `--selective-adam-from-iter N` to switch at iteration N and carry over Adam's moments and step counters. Dense Adam is the default. [6, 7]
+- **Resolution warm-up.** This optional schedule starts training at a lower resolution and increases it at fixed milestones, similar to DashGaussian's progressive resolution schedule. Pass `--resolution-warmup-steps` with no values to disable it, as the benchmark examples do. [8]
+- **Screen-space pruning.** The reference implementation's screen-space size limit is enabled by default. The benchmark examples use `--no-screen-space-pruning` to disable it while retaining opacity and world-space size pruning. [9]
 
 ---
 
